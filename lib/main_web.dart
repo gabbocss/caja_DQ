@@ -1,11 +1,11 @@
 /// Punto de entrada para compilación Web (cocina).
 /// No importa Isar ni DatabaseService; usa core_web.
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/core_web.dart';
+import 'features/camareros/presentation/camarero_sesion.dart';
 import 'features/pedidos/presentation/providers/pedidos_mobile_provider.dart';
 
 void main() async {
@@ -21,14 +21,17 @@ void main() async {
       remoteUrl = 'http://localhost:8080';
     }
   } else {
-    // En navegador (cocina): usar el mismo origen que la página (PC, tablet, etc.)
+    // En navegador (cocina / camareros): mismo origen que la página
     remoteUrl = Uri.base.origin;
   }
+
+  final esCamareroWeb = Uri.base.path == '/mesas' ||
+      Uri.base.path.startsWith('/mesas/');
 
   debugPrint('═══════════════════════════════════════════════════════════════');
   debugPrint('  🍽️  Sistema de Restaurante (Web) - ${AppConstants.appVersion}');
   debugPrint('  📱  Plataforma: Web');
-  debugPrint('  🎯  Rol: Cocina');
+  debugPrint('  🎯  Rol: ${esCamareroWeb ? 'Camarero (mesas)' : 'Cocina'}');
   debugPrint('═══════════════════════════════════════════════════════════════');
 
   try {
@@ -37,18 +40,20 @@ void main() async {
       remoteServerUrl: remoteUrl,
     );
     await initializeAsyncServices();
+    if (esCamareroWeb) {
+      await CamareroSesion.cargarDesdeApi();
+    }
     debugPrint('✅ Servicios inicializados correctamente');
   } catch (e) {
     debugPrint('❌ Error inicializando servicios: $e');
   }
 
+  // En web siempre registramos el provider de mesas (camarero QR); cocina no lo usa.
   runApp(
-    PlatformUtils.isMobile
-        ? ChangeNotifierProvider(
-            create: (_) => PedidosMobileProvider(),
-            child: const RestauranteApp(),
-          )
-        : const RestauranteApp(),
+    ChangeNotifierProvider(
+      create: (_) => PedidosMobileProvider(),
+      child: const RestauranteApp(),
+    ),
   );
 }
 

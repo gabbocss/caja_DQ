@@ -37,6 +37,7 @@ dependencies:
   # Utilidades
   uuid: ^4.5.1
   intl: ^0.20.1
+  crypto: ^3.0.6
   
   # Manejo de rutas
   go_router: ^14.6.2

@@ -22,6 +22,7 @@ abstract final class ApiEndpoints {
   static const String clientes = '/api/clientes';
   static const String health = '/health';
   static const String healthApi = '/api/health';
+  static const String camarerosSesion = '/api/camareros/sesion';
 
   static Uri marketingCampaniaItem(String baseUrl, int id) =>
       uri(baseUrl, '/api/marketing/campanias/$id');

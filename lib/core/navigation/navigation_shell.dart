@@ -29,6 +29,13 @@ class _NavigationShellState extends State<NavigationShell> {
 
   bool get _isMobileFlow => PlatformUtils.isMobile;
 
+  /// Web de camareros (QR personal): solo flujo Mesas, sin menús de cocina.
+  bool get _isCamareroWebFlow {
+    if (!kIsWeb) return false;
+    final path = GoRouterState.of(context).uri.path;
+    return path == AppRoutes.mesas || path.startsWith('${AppRoutes.mesas}/');
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -75,6 +82,7 @@ class _NavigationShellState extends State<NavigationShell> {
   }
 
   int _getSelectedIndex(String location) {
+    if (_isCamareroWebFlow) return 0;
     if (location.startsWith(AppRoutes.cocina)) return _isWebFlow ? 0 : 2;
     if (_isMobileFlow) {
       if (location.startsWith(AppRoutes.menus) ||
@@ -95,10 +103,14 @@ class _NavigationShellState extends State<NavigationShell> {
     return _isWebFlow ? 0 : 0;
   }
 
-  /// En web solo mostramos Cocina y Config (no hay Pedidos ni DB local).
-  bool get _isWebFlow => kIsWeb;
+  /// En web cocina: Cocina + Config. Camarero web: solo Mesas.
+  bool get _isWebFlow => kIsWeb && !_isCamareroWebFlow;
 
   void _onDestinationSelected(BuildContext context, int index) {
+    if (_isCamareroWebFlow) {
+      context.go(AppRoutes.mesas);
+      return;
+    }
     if (_isMobileFlow) {
       switch (index) {
         case 0:
@@ -153,7 +165,16 @@ class _NavigationShellState extends State<NavigationShell> {
   }
 
   Widget _buildNavigationRail(BuildContext context, int selectedIndex) {
-    final destinations = _isMobileFlow
+    final destinations = _isCamareroWebFlow
+        ? const [
+            NavigationRailDestination(
+              icon: Icon(Icons.table_restaurant_outlined),
+              selectedIcon: Icon(Icons.table_restaurant),
+              label: Text('Mesas'),
+              padding: EdgeInsets.symmetric(vertical: 8),
+            ),
+          ]
+        : _isMobileFlow
         ? const [
             NavigationRailDestination(
               icon: Icon(Icons.table_restaurant_outlined),
@@ -290,7 +311,9 @@ class _NavigationShellState extends State<NavigationShell> {
   }
 
   Widget _buildBottomNavigation(BuildContext context, int selectedIndex) {
-    final maxIndex = _isMobileFlow ? 2 : (_isWebFlow ? 1 : 7);
+    final maxIndex = _isCamareroWebFlow
+        ? 0
+        : (_isMobileFlow ? 2 : (_isWebFlow ? 1 : 7));
     final safeIndex = selectedIndex.clamp(0, maxIndex);
 
     return Container(
@@ -309,7 +332,20 @@ class _NavigationShellState extends State<NavigationShell> {
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: _isMobileFlow
+            children: _isCamareroWebFlow
+                ? [
+                    Expanded(
+                      child: _buildNavItem(
+                        context,
+                        index: 0,
+                        selectedIndex: safeIndex,
+                        icon: Icons.table_restaurant_outlined,
+                        selectedIcon: Icons.table_restaurant,
+                        label: 'Mesas',
+                      ),
+                    ),
+                  ]
+                : _isMobileFlow
                 ? [
                     Expanded(child: _buildNavItem(context, index: 0, selectedIndex: safeIndex, icon: Icons.table_restaurant_outlined, selectedIcon: Icons.table_restaurant, label: 'Mesas')),
                     Expanded(child: _buildNavItem(context, index: 1, selectedIndex: safeIndex, icon: Icons.menu_outlined, selectedIcon: Icons.menu, label: 'Menús')),

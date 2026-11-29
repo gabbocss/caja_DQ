@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/core.dart';
+import '../../../camareros/presentation/camarero_sesion.dart';
 import '../pages/pedidos_page.dart';
 import '../utils/carrito_orden_utils.dart';
 import '../widgets/dialogo_orden_plato.dart';
@@ -225,7 +226,7 @@ class PedidosMobileProvider extends ChangeNotifier {
       final esBuffet = apertura.adultosBuffet > 0 || apertura.ninosBuffet > 0;
       final pedido = Pedido.crear(
         mesaNumero: numeroMesa,
-        usuarioCamarero: 'Mesero',
+        usuarioCamarero: CamareroSesion.nombreParaPedido(),
         items: todosItems,
         esBuffet: esBuffet,
         numeroComensales: esBuffet

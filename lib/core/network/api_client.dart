@@ -459,6 +459,26 @@ class ApiClient {
     }
   }
 
+  /// Sesión de camarero (cookie de login vía QR personal). Null si no hay.
+  Future<Map<String, dynamic>?> obtenerSesionCamarero() async {
+    try {
+      final response = await _client.get(
+        Uri.parse('$baseUrl${ApiEndpoints.camarerosSesion}'),
+        headers: {'Accept': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data is Map<String, dynamic> && data['nombre'] != null) {
+          return data;
+        }
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Error en obtenerSesionCamarero: $e');
+      return null;
+    }
+  }
+
   /// Guarda un nuevo pedido
   Future<int> guardarPedido(Pedido pedido) async {
     try {

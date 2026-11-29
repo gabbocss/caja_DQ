@@ -16,7 +16,24 @@ import '../models/models.dart';
 import '../services/imprimir_pedido_service.dart';
 import '../services/registro_pago_service.dart';
 import '../services/reserva_persistence_service.dart';
+import '../../features/camareros/data/camareros_store.dart';
 import 'api_endpoints.dart';
+
+/// Datos de una sesión web (cocina o camarero).
+class _WebSession {
+  _WebSession({
+    required this.expiry,
+    this.camareroId,
+    this.camareroNombre,
+  });
+
+  DateTime expiry;
+  final String? camareroId;
+  final String? camareroNombre;
+
+  bool get esCamarero =>
+      camareroId != null && camareroNombre != null && camareroNombre!.isNotEmpty;
+}
 
 /// Servidor HTTP local para comunicación entre dispositivos
 /// 
@@ -36,8 +53,8 @@ class LocalServer {
   /// Ruta a build/web para servir la app Flutter web (cocina, etc.)
   String _webRoot = '';
 
-  /// Sesiones activas: sessionId -> fecha de expiración
-  final Map<String, DateTime> _sessions = {};
+  /// Sesiones activas: sessionId -> datos de sesión
+  final Map<String, _WebSession> _sessions = {};
 
   static const String _cookieSessionName = 'cocina_session';
   static const int _sessionHours = 24;
@@ -67,6 +84,10 @@ class LocalServer {
     }
 
     try {
+      // Camareros: tokens QR personales + auto-regeneración (no afecta pedidos nativos)
+      await CamarerosStore.instance.cargar();
+      CamarerosStore.instance.onTokensRegenerados = _invalidarSesionesCamarero;
+
       // Obtener la IP local
       _serverIp = await _getLocalIp();
       
@@ -103,9 +124,23 @@ class LocalServer {
           mainHandler = (Request request) async {
             final response = await router.call(request);
             if (response.statusCode == 404 && _isAppPath(request.url.path)) {
-              final sessionId = _getSessionFromRequest(request);
-              if (!_isValidSession(sessionId)) {
-                final redirect = request.url.path.isEmpty ? '/' : request.url.path;
+              final rawPath = request.url.path;
+              final pathNorm =
+                  rawPath.startsWith('/') ? rawPath : '/$rawPath';
+              final esMesas =
+                  pathNorm == '/mesas' || pathNorm.startsWith('/mesas/');
+              final session = _getWebSession(request);
+              final accesoOk = esMesas
+                  ? (session != null && session.esCamarero)
+                  : (session != null);
+              if (!accesoOk) {
+                if (esMesas) {
+                  return Response.ok(
+                    _htmlAccesoMesasRequiereQr(),
+                    headers: {'Content-Type': 'text/html; charset=utf-8'},
+                  );
+                }
+                final redirect = rawPath.isEmpty ? '/' : rawPath;
                 return Response.ok(
                   _loginPageHtml(redirect),
                   headers: {'Content-Type': 'text/html; charset=utf-8'},
@@ -158,9 +193,26 @@ class LocalServer {
           mainHandler = (Request request) async {
             final response = await router.call(request);
             if (response.statusCode == 404 && _isAppPath(request.url.path)) {
-              final sessionId = _getSessionFromRequest(request);
-              if (!_isValidSession(sessionId)) {
-                final redirect = request.url.path.isEmpty ? '/' : request.url.path;
+              final rawPath = request.url.path;
+              final pathNorm =
+                  rawPath.startsWith('/') ? rawPath : '/$rawPath';
+              final esMesas =
+                  pathNorm == '/mesas' || pathNorm.startsWith('/mesas/');
+              final session = _getWebSession(request);
+              final accesoOk = esMesas
+                  ? (session != null && session.esCamarero)
+                  : (session != null);
+              if (!accesoOk) {
+                if (esMesas) {
+                  return Response.ok(
+                    _htmlAccesoMesasRequiereQr(),
+                    headers: {
+                      'Content-Type': 'text/html; charset=utf-8',
+                      'Cache-Control': 'no-store, no-cache, must-revalidate',
+                    },
+                  );
+                }
+                final redirect = rawPath.isEmpty ? '/' : rawPath;
                 return Response.ok(
                   _loginPageHtml(redirect),
                   headers: {
@@ -201,6 +253,7 @@ class LocalServer {
       debugPrint('');
       debugPrint('Servidor listo en http://$_serverIp:$port');
       debugPrint('App web (cocina): http://$_serverIp:$port/cocina (protegida con contraseña)');
+      debugPrint('Camareros (QR personal): http://$_serverIp:$port/c/<token> → /mesas');
       debugPrint('En el móvil escribe esta URL en el navegador: http://$_serverIp:$port');
       debugPrint('');
 
@@ -212,6 +265,8 @@ class LocalServer {
 
   /// Detiene el servidor
   Future<void> stop() async {
+    CamarerosStore.instance.detenerTimer();
+    CamarerosStore.instance.onTokensRegenerados = null;
     if (_server != null) {
       await _server!.close(force: true);
       _server = null;
@@ -503,7 +558,9 @@ class LocalServer {
           );
         }
         final sessionId = _generateSessionId();
-        _sessions[sessionId] = DateTime.now().add(Duration(hours: _sessionHours));
+        _sessions[sessionId] = _WebSession(
+          expiry: DateTime.now().add(Duration(hours: _sessionHours)),
+        );
         final path = redirect.startsWith('/') ? redirect : '/$redirect';
         return Response.found(
           request.url.replace(path: path).toString(),
@@ -514,6 +571,57 @@ class LocalServer {
       } catch (e) {
         return _errorResponse('Error en login: $e');
       }
+    });
+
+    // ==================== CAMAREROS (QR personal) ====================
+
+    // GET /c/<token> — login por QR; invalida tokens antiguos al regenerar
+    router.get('/c/<token>', (Request request, String token) async {
+      try {
+        await CamarerosStore.instance.cargar();
+        final camarero = CamarerosStore.instance.porToken(token);
+        if (camarero == null) {
+          return Response.ok(
+            _htmlTokenCamareroInvalido(),
+            headers: {'Content-Type': 'text/html; charset=utf-8'},
+          );
+        }
+        final sessionId = _generateSessionId();
+        _sessions[sessionId] = _WebSession(
+          expiry: DateTime.now().add(Duration(hours: _sessionHours)),
+          camareroId: camarero.id,
+          camareroNombre: camarero.nombre,
+        );
+        return Response.found(
+          '/mesas',
+          headers: {
+            'Set-Cookie':
+                '$_cookieSessionName=$sessionId; Path=/; HttpOnly; Max-Age=${_sessionHours * 3600}; SameSite=Lax',
+            'Cache-Control': 'no-store',
+          },
+        );
+      } catch (e) {
+        return _errorResponse('Error en acceso camarero: $e');
+      }
+    });
+
+    // GET /api/camareros/sesion — identidad del camarero de la cookie actual
+    router.get(ApiEndpoints.camarerosSesion, (Request request) {
+      final session = _getWebSession(request);
+      if (session == null || !session.esCamarero) {
+        return Response.ok(
+          jsonEncode({'camarero': false}),
+          headers: {'Content-Type': 'application/json'},
+        );
+      }
+      return Response.ok(
+        jsonEncode({
+          'camarero': true,
+          'id': session.camareroId,
+          'nombre': session.camareroNombre,
+        }),
+        headers: {'Content-Type': 'application/json'},
+      );
     });
 
     // ==================== RUTAS DE PRODUCTOS ====================
@@ -1071,6 +1179,12 @@ class LocalServer {
         final body = await request.readAsString();
         final json = jsonDecode(body) as Map<String, dynamic>;
         final pedido = Pedido.fromJson(json);
+
+        // Si hay sesión de camarero (web QR), etiquetar el pedido; Android sigue igual.
+        final sesionCam = _getWebSession(request);
+        if (sesionCam != null && sesionCam.esCamarero) {
+          pedido.usuarioCamarero = sesionCam.camareroNombre!;
+        }
 
         // Precios solo los decide el desktop (catálogo + config buffet/cubiertos).
         await _db.asignarPreciosOficiales(pedido);
@@ -3212,7 +3326,15 @@ class LocalServer {
 
   /// Indica si la ruta es de la app web (SPA) y debe protegerse / servir index.html
   bool _isAppPath(String path) {
-    if (path.startsWith('/api') || path.startsWith('/qr') || path == '/health' || path == '/login') return false;
+    final p = path.startsWith('/') ? path : '/$path';
+    if (p.startsWith('/api') ||
+        p.startsWith('/qr') ||
+        p.startsWith('/c/') ||
+        p == '/c' ||
+        p == '/health' ||
+        p == '/login') {
+      return false;
+    }
     return true;
   }
 
@@ -3229,16 +3351,81 @@ class LocalServer {
     return null;
   }
 
+  _WebSession? _getWebSession(Request request) {
+    final sessionId = _getSessionFromRequest(request);
+    if (!_isValidSession(sessionId)) return null;
+    return _sessions[sessionId!];
+  }
+
   /// Comprueba si la sesión es válida y no ha expirado
   bool _isValidSession(String? sessionId) {
     if (sessionId == null || sessionId.isEmpty) return false;
-    final expiry = _sessions[sessionId];
-    if (expiry == null) return false;
-    if (expiry.isBefore(DateTime.now())) {
+    final session = _sessions[sessionId];
+    if (session == null) return false;
+    if (session.expiry.isBefore(DateTime.now())) {
       _sessions.remove(sessionId);
       return false;
     }
     return true;
+  }
+
+  void _invalidarSesionesCamarero() {
+    _sessions.removeWhere((_, s) => s.esCamarero);
+    debugPrint('Sesiones web de camareros invalidadas tras regenerar QR');
+  }
+
+  String _htmlTokenCamareroInvalido() {
+    return '''
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR no válido</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1A1A2E; color: #fff;
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; margin: 0; }
+    .box { background: #16213E; border: 2px solid #0F3460; border-radius: 16px;
+      padding: 32px; max-width: 360px; text-align: center; }
+    h1 { color: #E94560; font-size: 20px; margin: 0 0 12px; }
+    p { color: #aaa; font-size: 14px; line-height: 1.5; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Código QR no válido</h1>
+    <p>Este enlace de camarero ya no funciona. Pide en caja un QR nuevo (puede haberse regenerado).</p>
+  </div>
+</body>
+</html>
+''';
+  }
+
+  String _htmlAccesoMesasRequiereQr() {
+    return '''
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Acceso camareros</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1A1A2E; color: #fff;
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; margin: 0; }
+    .box { background: #16213E; border: 2px solid #0F3460; border-radius: 16px;
+      padding: 32px; max-width: 360px; text-align: center; }
+    h1 { color: #00D9A5; font-size: 20px; margin: 0 0 12px; }
+    p { color: #aaa; font-size: 14px; line-height: 1.5; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Acceso con QR personal</h1>
+    <p>Escanea tu código QR de camarero (en Configuración → Camareros, con tu PIN) para entrar a mesas.</p>
+  </div>
+</body>
+</html>
+''';
   }
 
   /// Genera un ID de sesión aleatorio

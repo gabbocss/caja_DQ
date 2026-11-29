@@ -238,6 +238,13 @@ class _ConfiguracionPageState extends State<ConfiguracionPage> {
                           onTap: () => context.push(AppRoutes.gestionMesas),
                         ),
                         _buildAccionTile(
+                          'Camareros',
+                          'QR personal, PIN y regeneración de códigos',
+                          Icons.badge_outlined,
+                          onTap: () => context.push(AppRoutes.gestionCamareros),
+                          color: const Color(0xFF00D9A5),
+                        ),
+                        _buildAccionTile(
                           'Categorías',
                           'Modificar, añadir o eliminar categorías del menú',
                           Icons.category,

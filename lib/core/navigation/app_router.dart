@@ -20,6 +20,7 @@ import '../../features/configuracion/presentation/pages/gestion_productos_page.d
 import '../../features/configuracion/presentation/pages/gestion_mesas_page.dart';
 import '../../features/configuracion/presentation/pages/gestion_categorias_page.dart';
 import '../../features/configuracion/presentation/pages/marketing_page.dart';
+import '../../features/camareros/presentation/pages/gestion_camareros_page.dart';
 import '../../features/buffet_sabado/presentation/pages/configuracion_buffet_page.dart';
 import '../../features/estadisticas/presentation/pages/estadisticas_page.dart';
 import '../../features/estadisticas/presentation/pages/prediccion_page.dart';
@@ -65,12 +66,21 @@ class AppRoutes {
   static const String estadisticas = '/estadisticas';
   static const String prediccion = '/prediccion';
   static const String caja = '/caja';
+  static const String gestionCamareros = '/gestion-camareros';
+}
+
+String _webInitialLocation() {
+  final path = Uri.base.path;
+  if (path == AppRoutes.mesas || path.startsWith('${AppRoutes.mesas}/')) {
+    return AppRoutes.mesas;
+  }
+  return AppRoutes.cocina;
 }
 
 /// Configuración del router de la aplicación
 final appRouter = GoRouter(
   initialLocation: kIsWeb
-      ? AppRoutes.cocina
+      ? _webInitialLocation()
       : (PlatformUtils.isMobile ? AppRoutes.mesas : AppRoutes.pedidos),
   redirect: (context, state) {
     if (PlatformUtils.isMobile && needConfigurarConexion) {
@@ -248,6 +258,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: AppRoutes.gestionMesas,
       builder: (context, state) => const GestionMesasPage(),
+    ),
+    GoRoute(
+      path: AppRoutes.gestionCamareros,
+      builder: (context, state) => const GestionCamarerosPage(),
     ),
     GoRoute(
       path: AppRoutes.gestionCategorias,
