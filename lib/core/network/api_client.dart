@@ -474,9 +474,28 @@ class ApiClient {
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = json.decode(response.body);
         return data['id'] as int? ?? 0;
-      } else {
-        throw Exception('Error al guardar pedido: ${response.statusCode}');
       }
+
+      // Propagar mensaje del servidor (p. ej. productos agotados)
+      String? mensajeServidor;
+      List<dynamic>? agotados;
+      try {
+        final data = json.decode(response.body);
+        if (data is Map<String, dynamic>) {
+          mensajeServidor = data['mensaje'] as String?;
+          agotados = data['productos_agotados'] as List?;
+        }
+      } catch (_) {}
+      if (agotados != null && agotados.isNotEmpty) {
+        throw Exception(
+          mensajeServidor ??
+              'Los siguientes productos están agotados: ${agotados.join(', ')}',
+        );
+      }
+      if (mensajeServidor != null && mensajeServidor.isNotEmpty) {
+        throw Exception(mensajeServidor);
+      }
+      throw Exception('Error al guardar pedido: ${response.statusCode}');
     } catch (e) {
       debugPrint('Error en guardarPedido: $e');
       rethrow;

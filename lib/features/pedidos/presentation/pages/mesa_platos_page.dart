@@ -73,12 +73,17 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
     });
   }
 
-  /// En móvil cliente usa la carta cacheada (sync de Reservas); en local, Isar.
+  /// En móvil cliente pide la carta al servidor (isAvailable actualizado);
+  /// si no hay red, usa la caché. En local, Isar.
   Future<void> _cargarProductos() async {
     try {
-      final productos = sl.isRegistered<ApiClient>()
-          ? await ReservaCartaCacheService.instance.cargar()
-          : await DatabaseService.instance.obtenerProductos();
+      final List<Producto> productos;
+      if (sl.isRegistered<ApiClient>()) {
+        productos = await ReservaCartaCacheService.instance
+            .cargarPreferiendoRemoto(() => sl<ApiClient>().obtenerProductos());
+      } else {
+        productos = await DatabaseService.instance.obtenerProductos();
+      }
       if (mounted) {
         setState(() {
           _productos = productos;
@@ -86,7 +91,7 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
         });
       }
     } catch (e) {
-      debugPrint('Error cargando productos (carta caché): $e');
+      debugPrint('Error cargando productos (carta): $e');
       if (mounted) {
         setState(() {
           _productos = [];
@@ -528,6 +533,9 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                 },
                 onEnviar: () async {
                   final itemsCarrito = mobileProvider.carritoMesa(widget.numeroMesa);
+                  // Refrescar disponibilidad antes de validar/enviar
+                  await _cargarProductos();
+                  if (!context.mounted) return;
                   final result = _validarStockCarrito(itemsCarrito, _productos);
                   if (result.ajustes.isNotEmpty || result.agotados.isNotEmpty) {
                     await _mostrarDialogoValidacionStock(
@@ -550,10 +558,19 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                       ),
                     );
                   } else {
+                    // Refrescar carta para marcar platos agotados como no seleccionables
+                    await _cargarProductos();
+                    if (!context.mounted) return;
+                    final msg = mobileProvider.error ?? 'Error al enviar';
+                    final lower = msg.toLowerCase();
+                    final esAgotado = lower.contains('agotado') ||
+                        lower.contains('disponible');
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(mobileProvider.error ?? 'Error al enviar'),
-                        backgroundColor: Colors.red,
+                        content: Text(msg),
+                        backgroundColor:
+                            esAgotado ? Colors.orange : Colors.red,
+                        behavior: SnackBarBehavior.floating,
                       ),
                     );
                   }

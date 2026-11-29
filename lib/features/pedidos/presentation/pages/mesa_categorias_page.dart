@@ -47,9 +47,12 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
   final FocusNode _busquedaFocus = FocusNode();
   int? _flashProductoId;
 
+  /// Carta con disponibilidad actual (API); fallback a caché si no hay red.
   Future<List<Producto>> _obtenerProductos() async {
     if (sl.isRegistered<ApiClient>()) {
-      return ReservaCartaCacheService.instance.cargar();
+      return ReservaCartaCacheService.instance.cargarPreferiendoRemoto(
+        () => sl<ApiClient>().obtenerProductos(),
+      );
     }
     return DatabaseService.instance.obtenerProductos();
   }
@@ -224,6 +227,22 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
 
           final ok = await mobileProvider.sendOrder(numeroMesa);
           if (!context.mounted) return false;
+          if (!ok) {
+            final productosActualizados = await _obtenerProductos();
+            if (mounted) setState(() => _productos = productosActualizados);
+            if (!context.mounted) return false;
+            final msg = mobileProvider.error ?? 'Error al enviar';
+            final lower = msg.toLowerCase();
+            final esAgotado =
+                lower.contains('agotado') || lower.contains('disponible');
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(msg),
+                backgroundColor: esAgotado ? Colors.orange : Colors.red,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
           return ok;
       }
     }
@@ -642,10 +661,20 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
                         ),
                       );
                     } else {
+                      // Refrescar carta para marcar platos agotados como no seleccionables
+                      final productos = await _obtenerProductos();
+                      if (mounted) setState(() => _productos = productos);
+                      if (!context.mounted) return;
+                      final msg = mobileProvider.error ?? 'Error al enviar';
+                      final lower = msg.toLowerCase();
+                      final esAgotado = lower.contains('agotado') ||
+                          lower.contains('disponible');
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text(mobileProvider.error ?? 'Error al enviar'),
-                          backgroundColor: Colors.red,
+                          content: Text(msg),
+                          backgroundColor:
+                              esAgotado ? Colors.orange : Colors.red,
+                          behavior: SnackBarBehavior.floating,
                         ),
                       );
                     }

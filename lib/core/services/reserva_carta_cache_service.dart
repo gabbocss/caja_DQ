@@ -52,4 +52,19 @@ class ReservaCartaCacheService {
       rethrow;
     }
   }
+
+  /// Carga la carta con disponibilidad actualizada desde [obtenerRemotos]
+  /// (p. ej. API del servidor). Si falla la red, usa la caché local.
+  Future<List<Producto>> cargarPreferiendoRemoto(
+    Future<List<Producto>> Function() obtenerRemotos,
+  ) async {
+    try {
+      final productos = await obtenerRemotos();
+      await guardar(productos);
+      return productos;
+    } catch (e) {
+      debugPrint('ReservaCartaCache: remoto falló, usando caché: $e');
+      return cargar();
+    }
+  }
 }

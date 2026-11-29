@@ -118,6 +118,8 @@ class PedidosMobileProvider extends ChangeNotifier {
   }
 
   void addToCart(int numeroMesa, Producto producto) {
+    // No permitir añadir platos agotados al carrito
+    if (!producto.isAvailable) return;
     _carritoByMesa.putIfAbsent(numeroMesa, () => []);
     final lista = _carritoByMesa[numeroMesa]!;
     lista.add(ItemCarrito(producto: producto, cantidad: 1, orden: 1));
@@ -255,7 +257,10 @@ class PedidosMobileProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _error = e.toString();
+      final raw = e.toString();
+      _error = raw.startsWith('Exception: ')
+          ? raw.substring('Exception: '.length)
+          : raw;
       _enviando = false;
       notifyListeners();
       return false;
