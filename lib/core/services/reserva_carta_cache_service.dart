@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' show Directory, File;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -7,11 +7,18 @@ import 'package:path_provider/path_provider.dart';
 import '../models/producto.dart';
 
 /// Caché local de la carta de productos para reservas en móvil (sin Isar).
+///
+/// En web no hay ficheros (`dart:io`); se usa solo memoria. Además, si el
+/// remoto responde bien pero fallara el guardado, se devuelve igual la carta
+/// (antes un fallo de caché vaciaba los platos en camareros web).
 class ReservaCartaCacheService {
   static final ReservaCartaCacheService instance = ReservaCartaCacheService._();
   ReservaCartaCacheService._();
 
   static const _archivo = 'reservas_carta_cache.json';
+
+  /// Caché en memoria (web y respaldo tras un guardado fallido).
+  List<Producto>? _memoria;
 
   Future<String> _rutaArchivo() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -23,23 +30,37 @@ class ReservaCartaCacheService {
   }
 
   Future<List<Producto>> cargar() async {
+    if (kIsWeb) {
+      return List<Producto>.from(_memoria ?? const []);
+    }
     try {
       final path = await _rutaArchivo();
       final file = File(path);
-      if (!await file.exists()) return [];
+      if (!await file.exists()) {
+        return List<Producto>.from(_memoria ?? const []);
+      }
       final raw = jsonDecode(await file.readAsString());
-      if (raw is! List) return [];
-      return raw
+      if (raw is! List) {
+        return List<Producto>.from(_memoria ?? const []);
+      }
+      final productos = raw
           .whereType<Map<String, dynamic>>()
           .map(Producto.fromJson)
           .toList();
+      _memoria = productos;
+      return productos;
     } catch (e) {
       debugPrint('ReservaCartaCache: error leyendo: $e');
-      return [];
+      return List<Producto>.from(_memoria ?? const []);
     }
   }
 
   Future<void> guardar(List<Producto> productos) async {
+    _memoria = List<Producto>.from(productos);
+    if (kIsWeb) {
+      debugPrint('ReservaCartaCache: ${productos.length} productos (memoria web)');
+      return;
+    }
     try {
       final path = await _rutaArchivo();
       final payload = productos.map((p) => p.toJson()).toList();
@@ -54,13 +75,19 @@ class ReservaCartaCacheService {
   }
 
   /// Carga la carta con disponibilidad actualizada desde [obtenerRemotos]
-  /// (p. ej. API del servidor). Si falla la red, usa la caché local.
+  /// (p. ej. API del servidor). Si falla la red, usa la caché local/memoria.
   Future<List<Producto>> cargarPreferiendoRemoto(
     Future<List<Producto>> Function() obtenerRemotos,
   ) async {
     try {
       final productos = await obtenerRemotos();
-      await guardar(productos);
+      try {
+        await guardar(productos);
+      } catch (e) {
+        // No descartar la carta remota si solo falla persistir la caché.
+        debugPrint('ReservaCartaCache: no se pudo persistir caché: $e');
+        _memoria = List<Producto>.from(productos);
+      }
       return productos;
     } catch (e) {
       debugPrint('ReservaCartaCache: remoto falló, usando caché: $e');
