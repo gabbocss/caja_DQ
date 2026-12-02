@@ -417,6 +417,7 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
       titulo: 'Editar ${c.nombre}',
       nombreInicial: c.nombre,
       pedirPinObligatorio: false,
+      pedirPinActualSiCambia: true,
       pinHint: 'Dejar vacío para no cambiar',
     );
     if (datos == null || !mounted) return;
@@ -424,6 +425,7 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
       await _store.actualizar(
         id: c.id,
         nombre: datos.nombre,
+        pinActual: datos.pinActual,
         pinNuevo: (datos.pin != null && datos.pin!.isNotEmpty) ? datos.pin : null,
       );
       await _cargar();
@@ -442,9 +444,11 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
     required String titulo,
     String? nombreInicial,
     required bool pedirPinObligatorio,
+    bool pedirPinActualSiCambia = false,
     String? pinHint,
   }) async {
     final nombreCtrl = TextEditingController(text: nombreInicial ?? '');
+    final pinActualCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
 
@@ -476,6 +480,35 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
                   return null;
                 },
               ),
+              if (pedirPinActualSiCambia) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: pinActualCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: const TextStyle(color: Colors.white, letterSpacing: 4),
+                  decoration: const InputDecoration(
+                    labelText: 'PIN actual',
+                    hintText: 'Obligatorio si cambias el PIN',
+                    hintStyle: TextStyle(color: Colors.white30),
+                    labelStyle: TextStyle(color: Colors.white54),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF0F3460)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF00D9A5)),
+                    ),
+                  ),
+                  validator: (v) {
+                    final nuevo = pinCtrl.text.trim();
+                    if (nuevo.isEmpty) return null;
+                    final actual = v?.trim() ?? '';
+                    if (actual.isEmpty) return 'Indica el PIN actual';
+                    return null;
+                  },
+                ),
+              ],
               const SizedBox(height: 12),
               TextFormField(
                 controller: pinCtrl,
@@ -495,6 +528,11 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
                     borderSide: BorderSide(color: Color(0xFF00D9A5)),
                   ),
                 ),
+                onChanged: (_) {
+                  if (pedirPinActualSiCambia) {
+                    formKey.currentState?.validate();
+                  }
+                },
                 validator: (v) {
                   final t = v?.trim() ?? '';
                   if (pedirPinObligatorio && t.length < 4) {
@@ -517,11 +555,15 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
           ElevatedButton(
             onPressed: () {
               if (!formKey.currentState!.validate()) return;
+              final pinNuevo = pinCtrl.text.trim();
               Navigator.pop(
                 ctx,
                 _FormCamarero(
                   nombre: nombreCtrl.text.trim(),
-                  pin: pinCtrl.text.trim().isEmpty ? null : pinCtrl.text.trim(),
+                  pinActual: pinActualCtrl.text.trim().isEmpty
+                      ? null
+                      : pinActualCtrl.text.trim(),
+                  pin: pinNuevo.isEmpty ? null : pinNuevo,
                 ),
               );
             },
@@ -535,6 +577,7 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
       ),
     );
     nombreCtrl.dispose();
+    pinActualCtrl.dispose();
     pinCtrl.dispose();
     return result;
   }
@@ -572,8 +615,9 @@ class _GestionCamarerosPageState extends State<GestionCamarerosPage> {
 }
 
 class _FormCamarero {
-  _FormCamarero({required this.nombre, this.pin});
+  _FormCamarero({required this.nombre, this.pinActual, this.pin});
   final String nombre;
+  final String? pinActual;
   final String? pin;
 }
 

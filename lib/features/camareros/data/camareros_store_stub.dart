@@ -19,6 +19,7 @@ class CamarerosStore {
   Future<Camarero> actualizar({
     required String id,
     String? nombre,
+    String? pinActual,
     String? pinNuevo,
     bool? activo,
   }) async {

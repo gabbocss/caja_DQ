@@ -109,6 +109,7 @@ class CamarerosStore {
   Future<Camarero> actualizar({
     required String id,
     String? nombre,
+    String? pinActual,
     String? pinNuevo,
     bool? activo,
   }) async {
@@ -124,6 +125,13 @@ class CamarerosStore {
     if (pinNuevo != null && pinNuevo.trim().isNotEmpty) {
       if (pinNuevo.trim().length < 4) {
         throw ArgumentError('El PIN debe tener al menos 4 dígitos');
+      }
+      final actual = pinActual?.trim() ?? '';
+      if (actual.isEmpty) {
+        throw ArgumentError('Debes indicar el PIN actual para cambiarlo');
+      }
+      if (!verificarPinCamarero(actual, c.pinHash)) {
+        throw ArgumentError('PIN actual incorrecto');
       }
       c = c.copyWith(pinHash: hashPinCamarero(pinNuevo));
     }

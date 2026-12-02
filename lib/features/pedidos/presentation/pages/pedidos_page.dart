@@ -1479,6 +1479,7 @@ class _PedidosPageState extends State<PedidosPage> {
     }
 
     final importeController = TextEditingController();
+    final importeRecibidoController = TextEditingController();
     MetodoPagoCuenta? metodoSeleccionado;
     // Primero se elige cuánto cobrar; después la forma de pago.
     var paso = _PasoDialogoPagos.importe;
@@ -1489,6 +1490,17 @@ class _PedidosPageState extends State<PedidosPage> {
 
     double? parseImporte() {
       final t = importeController.text
+          .replaceAll(',', '.')
+          .trim()
+          .toLowerCase();
+      if (t.isEmpty || t == 'infinity' || t == 'nan') return null;
+      final v = double.tryParse(t);
+      if (v == null || v.isNaN || v.isInfinite || v < 0) return null;
+      return v;
+    }
+
+    double? parseImporteRecibido() {
+      final t = importeRecibidoController.text
           .replaceAll(',', '.')
           .trim()
           .toLowerCase();
@@ -1684,6 +1696,21 @@ class _PedidosPageState extends State<PedidosPage> {
               }
               if (metodoSeleccionado == null) return;
 
+              double? recibidoEfectivo;
+              if (metodoSeleccionado == MetodoPagoCuenta.efectivo) {
+                recibidoEfectivo = parseImporteRecibido();
+                if (recibidoEfectivo == null ||
+                    recibidoEfectivo + 0.009 < valor) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(
+                      content: Text('Importe recibido insuficiente'),
+                      backgroundColor: Colors.orange,
+                    ),
+                  );
+                  return;
+                }
+              }
+
               final personasAntes = personasDivision;
               final parteAntes = parteTeorica;
               final cuotaAntes = _cuotaAcordadaMesa();
@@ -1701,10 +1728,7 @@ class _PedidosPageState extends State<PedidosPage> {
               final resultado = await _confirmarCobro(
                 metodo: metodoSeleccionado!,
                 importeIntroducido: valor,
-                importeRecibidoEfectivo:
-                    metodoSeleccionado == MetodoPagoCuenta.efectivo
-                        ? valor
-                        : null,
+                importeRecibidoEfectivo: recibidoEfectivo,
                 cuotaTeorica: esDescuentoCuota ? parteAntes : null,
                 cuotaAcordada: cuotaAGuardar,
                 esRedondeoCuota: esDescuentoCuota,
@@ -1770,20 +1794,70 @@ class _PedidosPageState extends State<PedidosPage> {
                 );
                 return;
               }
+              importeRecibidoController.text = valor.toStringAsFixed(2);
               setDialogState(() {
                 paso = _PasoDialogoPagos.menu;
                 metodoSeleccionado = null;
               });
             }
 
-            Future<void> elegirMetodoYCobrar(MetodoPagoCuenta metodo) async {
-              metodoSeleccionado = metodo;
-              await confirmar();
+            Widget botonMetodoPago(
+              MetodoPagoCuenta metodo,
+              String label,
+              IconData icon,
+            ) {
+              final sel = metodoSeleccionado == metodo;
+              return Expanded(
+                child: Material(
+                  color: sel
+                      ? const Color(0xFF00D9A5)
+                      : const Color(0xFF0F3460),
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    onTap: procesando
+                        ? null
+                        : () => setDialogState(() {
+                              metodoSeleccionado = metodo;
+                              if (metodo != MetodoPagoCuenta.efectivo) {
+                                importeRecibidoController.text =
+                                    (parseImporte() ?? 0).toStringAsFixed(2);
+                              }
+                            }),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Column(
+                        children: [
+                          Icon(
+                            icon,
+                            color: sel ? Colors.black87 : Colors.white70,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            label,
+                            style: TextStyle(
+                              color: sel ? Colors.black87 : Colors.white70,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
             }
 
             Widget contenido;
             if (paso == _PasoDialogoPagos.menu) {
               final aCobrar = parseImporte() ?? 0;
+              final recibido = parseImporteRecibido() ?? 0;
+              final vueltoEfectivo =
+                  metodoSeleccionado == MetodoPagoCuenta.efectivo &&
+                          recibido >= aCobrar
+                      ? recibido - aCobrar
+                      : null;
               contenido = Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1811,46 +1885,67 @@ class _PedidosPageState extends State<PedidosPage> {
                       ),
                     ),
                   ] else ...[
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        _BotonIconoMetodoPago(
-                          tooltip: 'Efectivo',
-                          colorFondo: const Color(0xFF00D9A5),
-                          colorIcono: Colors.black87,
-                          iconoPersonalizado: const _IconoEfectivoEuro(),
-                          onPressed: () => elegirMetodoYCobrar(
-                            MetodoPagoCuenta.efectivo,
-                          ),
+                        botonMetodoPago(
+                          MetodoPagoCuenta.efectivo,
+                          'Efectivo',
+                          Icons.payments,
                         ),
-                        _BotonIconoMetodoPago(
-                          icono: Icons.credit_card,
-                          tooltip: 'Tarjeta',
-                          colorFondo: const Color(0xFF0F3460),
-                          onPressed: () => elegirMetodoYCobrar(
-                            MetodoPagoCuenta.tarjeta,
-                          ),
+                        const SizedBox(width: 8),
+                        botonMetodoPago(
+                          MetodoPagoCuenta.tarjeta,
+                          'Tarjeta',
+                          Icons.credit_card,
                         ),
-                        _BotonIconoMetodoPago(
-                          tooltip: 'Otros',
-                          colorFondo: const Color(0xFFE94560),
-                          iconoPersonalizado: const _IconoLadronBolsaEuro(),
-                          onPressed: () => elegirMetodoYCobrar(
-                            MetodoPagoCuenta.otros,
-                          ),
+                        const SizedBox(width: 8),
+                        botonMetodoPago(
+                          MetodoPagoCuenta.otros,
+                          'Otros',
+                          Icons.more_horiz,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Tras elegir tarjeta, cobre el importe en el terminal SumUp.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.blue.shade200,
-                        fontSize: 12,
+                    if (metodoSeleccionado == MetodoPagoCuenta.efectivo) ...[
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: importeRecibidoController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          labelText: 'Importe recibido',
+                          labelStyle: const TextStyle(color: Colors.white54),
+                          filled: true,
+                          fillColor: const Color(0xFF0F3460),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
                       ),
-                    ),
+                      if (vueltoEfectivo != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Vuelto: €${vueltoEfectivo.toStringAsFixed(2)}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ],
+                    if (metodoSeleccionado == MetodoPagoCuenta.tarjeta) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Cobre €${aCobrar.toStringAsFixed(2)} en el datáfono',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.orange.shade200,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               );
@@ -2152,6 +2247,17 @@ class _PedidosPageState extends State<PedidosPage> {
                   onPressed: procesando ? null : () => Navigator.of(ctx).pop(),
                   child: const Text('Cancelar'),
                 ),
+                if (paso == _PasoDialogoPagos.menu)
+                  FilledButton(
+                    onPressed: procesando || metodoSeleccionado == null
+                        ? null
+                        : confirmar,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF00D9A5),
+                      foregroundColor: Colors.black87,
+                    ),
+                    child: const Text('Confirmar cobro'),
+                  ),
               ],
             );
           },
@@ -2160,6 +2266,7 @@ class _PedidosPageState extends State<PedidosPage> {
     );
 
     importeController.dispose();
+    importeRecibidoController.dispose();
   }
 
   /// Imprime el ticket de cuenta de la mesa (platos y total) en la impresora configurada.
@@ -3207,173 +3314,6 @@ class _PedidosPageState extends State<PedidosPage> {
         return Icons.restaurant;
     }
   }
-}
-
-/// Botón circular solo con icono para elegir método de pago en el diálogo.
-class _BotonIconoMetodoPago extends StatelessWidget {
-  final IconData? icono;
-  final Widget? iconoPersonalizado;
-  final String tooltip;
-  final Color colorFondo;
-  final Color colorIcono;
-  final VoidCallback? onPressed;
-
-  const _BotonIconoMetodoPago({
-    this.icono,
-    this.iconoPersonalizado,
-    required this.tooltip,
-    required this.colorFondo,
-    this.colorIcono = Colors.white,
-    this.onPressed,
-  }) : assert(icono != null || iconoPersonalizado != null);
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: onPressed == null
-            ? colorFondo.withValues(alpha: 0.4)
-            : colorFondo,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onPressed,
-          child: SizedBox(
-            width: 64,
-            height: 64,
-            child: Center(
-              child: iconoPersonalizado ??
-                  Icon(icono, size: 32, color: colorIcono),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Billete con símbolo € para distinguir efectivo de tarjeta.
-class _IconoEfectivoEuro extends StatelessWidget {
-  const _IconoEfectivoEuro();
-
-  @override
-  Widget build(BuildContext context) {
-    return const SizedBox(
-      width: 36,
-      height: 36,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Icon(Icons.payments_outlined, size: 30, color: Colors.black87),
-          Positioned(
-            right: 0,
-            bottom: -1,
-            child: Text(
-              '€',
-              style: TextStyle(
-                color: Colors.black87,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
-                height: 1,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Icono divertido: ladrón con máscara y bolsa de dinero con €.
-class _IconoLadronBolsaEuro extends StatelessWidget {
-  const _IconoLadronBolsaEuro();
-
-  @override
-  Widget build(BuildContext context) {
-    return const SizedBox(
-      width: 36,
-      height: 36,
-      child: CustomPaint(painter: _LadronBolsaEuroPainter()),
-    );
-  }
-}
-
-class _LadronBolsaEuroPainter extends CustomPainter {
-  const _LadronBolsaEuroPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final blanco = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-    final negro = Paint()
-      ..color = Colors.black87
-      ..style = PaintingStyle.fill;
-
-    // Bolsa de dinero (cuerpo)
-    final bolsa = Path()
-      ..moveTo(w * 0.28, h * 0.42)
-      ..quadraticBezierTo(w * 0.18, h * 0.55, w * 0.22, h * 0.78)
-      ..quadraticBezierTo(w * 0.50, h * 0.98, w * 0.78, h * 0.78)
-      ..quadraticBezierTo(w * 0.82, h * 0.55, w * 0.72, h * 0.42)
-      ..close();
-    canvas.drawPath(bolsa, blanco);
-
-    // Cuello / nudo de la bolsa
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: Offset(w * 0.50, h * 0.38),
-          width: w * 0.22,
-          height: h * 0.10,
-        ),
-        Radius.circular(w * 0.04),
-      ),
-      blanco,
-    );
-
-    // Cabeza del ladrón (encima de la bolsa)
-    canvas.drawCircle(Offset(w * 0.50, h * 0.20), w * 0.16, blanco);
-
-    // Máscara de ladrón
-    final mascara = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(w * 0.50, h * 0.21),
-        width: w * 0.28,
-        height: h * 0.10,
-      ),
-      Radius.circular(w * 0.05),
-    );
-    canvas.drawRRect(mascara, negro);
-
-    // Ojitos
-    canvas.drawCircle(Offset(w * 0.44, h * 0.21), w * 0.025, blanco);
-    canvas.drawCircle(Offset(w * 0.56, h * 0.21), w * 0.025, blanco);
-
-    // Símbolo € en la bolsa
-    final tp = TextPainter(
-      text: TextSpan(
-        text: '€',
-        style: TextStyle(
-          color: Colors.black87,
-          fontSize: w * 0.38,
-          fontWeight: FontWeight.bold,
-          height: 1,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(
-      canvas,
-      Offset(w * 0.50 - tp.width / 2, h * 0.58 - tp.height / 2),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Modelo para items en el carrito local (cada línea es un plato; no se apilan)

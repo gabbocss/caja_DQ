@@ -34,12 +34,17 @@ class _ReservasPageState extends State<ReservasPage>
   final Map<int, int> _cantidadesProducto = {};
   Reserva? _reservaSeleccionada;
   int? _reservaEditandoId;
+  /// Solo tras elegir día/hora (o al editar) se muestra el formulario completo.
+  bool _formularioFechaConfirmada = false;
   bool _guardando = false;
   ReservasProvider? _provider;
   _VistaAndroidReservas _vistaAndroid = _VistaAndroidReservas.menu;
 
-  /// IDs de reservas colapsadas en la agenda (solo UI, no se persiste).
+  /// Minimizadas a mano (p. ej. una pendiente). Solo UI de sesión.
   final Set<int> _reservasMinimizadas = {};
+
+  /// Expandidas a mano aunque estén sentadas (override del colapso por defecto).
+  final Set<int> _reservasExpandidas = {};
 
   FranjaReserva _franjaActiva = FranjaReserva.comida;
   HorariosReservas _horarios = HorariosReservas.defaults;
@@ -138,6 +143,7 @@ class _ReservasPageState extends State<ReservasPage>
     _cantidadesProducto.clear();
     _reservaSeleccionada = null;
     _reservaEditandoId = null;
+    _formularioFechaConfirmada = false;
   }
 
   void _cargarReservaEnFormulario(Reserva reserva) {
@@ -148,13 +154,21 @@ class _ReservasPageState extends State<ReservasPage>
     _notasCtrl.text = reserva.alergiasNotas;
     _personas = reserva.numeroPersonas;
     _fechaHora = reserva.fechaHoraLlegada;
+    _formularioFechaConfirmada = true;
     _cantidadesProducto.clear();
     for (final item in reserva.itemsReservados) {
       _cantidadesProducto[item.productoId] = item.cantidad;
     }
   }
 
-  Future<void> _elegirFechaHora() async {
+  /// Abre día/hora; si el usuario confirma ambos, muestra el formulario.
+  Future<void> _iniciarNuevaReserva() async {
+    final ok = await _elegirFechaHora();
+    if (!ok || !mounted) return;
+    setState(() => _formularioFechaConfirmada = true);
+  }
+
+  Future<bool> _elegirFechaHora() async {
     final fecha = await showDatePicker(
       context: context,
       locale: const Locale('es'),
@@ -171,7 +185,7 @@ class _ReservasPageState extends State<ReservasPage>
         child: child!,
       ),
     );
-    if (fecha == null || !mounted) return;
+    if (fecha == null || !mounted) return false;
     final hora = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_fechaHora),
@@ -189,7 +203,7 @@ class _ReservasPageState extends State<ReservasPage>
         ),
       ),
     );
-    if (hora == null || !mounted) return;
+    if (hora == null || !mounted) return false;
     setState(() {
       // Hora de pared local, sin segundos (evita basura de DateTime.now()).
       _fechaHora = DateTime(
@@ -200,6 +214,7 @@ class _ReservasPageState extends State<ReservasPage>
         hora.minute,
       );
     });
+    return true;
   }
 
   /// Normaliza a minuto exacto en hora local antes de guardar.
@@ -378,9 +393,9 @@ class _ReservasPageState extends State<ReservasPage>
       }
       if (mounted) {
         setState(() {
-          // Al sentar, colapsar la tarjeta para no tapar pendientes.
+          // Sentadas se colapsan por estado (persiste al cambiar de menú).
           final id = reserva.id;
-          if (id != null) _reservasMinimizadas.add(id);
+          if (id != null) _reservasExpandidas.remove(id);
         });
         _snack('Mesa $mesa asignada a ${reserva.nombreCliente}', const Color(0xFF00D9A5));
       }
@@ -389,10 +404,24 @@ class _ReservasPageState extends State<ReservasPage>
     }
   }
 
-  void _toggleMinimizarReserva(int? id) {
+  /// Sentadas colapsan por defecto (estado en BD); el resto solo si el usuario lo pidió.
+  bool _estaMinimizada(Reserva reserva) {
+    final id = reserva.id;
+    if (id == null) return false;
+    if (_reservasExpandidas.contains(id)) return false;
+    if (_reservasMinimizadas.contains(id)) return true;
+    return reserva.estado == EstadoReserva.sentada;
+  }
+
+  void _toggleMinimizarReserva(Reserva reserva) {
+    final id = reserva.id;
     if (id == null) return;
     setState(() {
-      if (!_reservasMinimizadas.remove(id)) {
+      if (_estaMinimizada(reserva)) {
+        _reservasMinimizadas.remove(id);
+        _reservasExpandidas.add(id);
+      } else {
+        _reservasExpandidas.remove(id);
         _reservasMinimizadas.add(id);
       }
     });
@@ -776,9 +805,15 @@ class _ReservasPageState extends State<ReservasPage>
             icono: Icons.add_circle_outline,
             titulo: 'Nueva reserva',
             subtitulo: 'Crear y enviar una reserva al VPS',
-            onTap: () {
+            onTap: () async {
               _limpiarFormulario();
-              setState(() => _vistaAndroid = _VistaAndroidReservas.nueva);
+              // Primero día y hora; solo si confirma se abre el formulario.
+              final ok = await _elegirFechaHora();
+              if (!ok || !mounted) return;
+              setState(() {
+                _formularioFechaConfirmada = true;
+                _vistaAndroid = _VistaAndroidReservas.nueva;
+              });
             },
           ),
           const SizedBox(height: 16),
@@ -1314,8 +1349,7 @@ class _ReservasPageState extends State<ReservasPage>
     final sel = _reservaEditandoId == reserva.id;
     final mesa = reserva.mesaAsignada;
     final estado = reserva.estado;
-    final minimizada =
-        reserva.id != null && _reservasMinimizadas.contains(reserva.id);
+    final minimizada = _estaMinimizada(reserva);
 
     Color colorEstado;
     String textoEstado;
@@ -1344,7 +1378,7 @@ class _ReservasPageState extends State<ReservasPage>
         minWidth: 32,
         minHeight: 32,
       ),
-      onPressed: () => _toggleMinimizarReserva(reserva.id),
+      onPressed: () => _toggleMinimizarReserva(reserva),
       icon: Icon(
         minimizada ? Icons.unfold_more : Icons.unfold_less,
         color: Colors.white70,
@@ -1947,6 +1981,49 @@ class _ReservasPageState extends State<ReservasPage>
   }
 
   Widget _formularioNueva(ReservasProvider provider) {
+    final mostrarFormularioCompleto =
+        _reservaEditandoId != null || _formularioFechaConfirmada;
+
+    if (!mostrarFormularioCompleto) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Nueva reserva',
+              style: TextStyle(
+                color: Color(0xFF00D9A5),
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              PlatformUtils.isAndroid
+                  ? 'Elige día y hora para empezar. Luego se enviará al VPS.'
+                  : 'Elige día y hora para empezar a crear la reserva.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.6),
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _iniciarNuevaReserva,
+              icon: const Icon(Icons.add),
+              label: const Text('Nueva reserva'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF00D9A5),
+                foregroundColor: Colors.black87,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final filtro = _buscarProductoCtrl.text.toLowerCase();
     final productosFiltrados = provider.productos
         .where((p) => p.isAvailable && p.nombre.toLowerCase().contains(filtro))
@@ -1980,7 +2057,7 @@ class _ReservasPageState extends State<ReservasPage>
                       ? 'Editar reserva'
                       : (PlatformUtils.isAndroid
                           ? 'Nueva reserva (envío al VPS)'
-                          : 'Nueva reserva manual'),
+                          : 'Nueva reserva'),
                   style: const TextStyle(
                     color: Color(0xFF00D9A5),
                     fontSize: 16,
@@ -1992,6 +2069,11 @@ class _ReservasPageState extends State<ReservasPage>
                 TextButton(
                   onPressed: () => setState(_limpiarFormulario),
                   child: const Text('Cancelar edición'),
+                )
+              else
+                TextButton(
+                  onPressed: () => setState(_limpiarFormulario),
+                  child: const Text('Cancelar'),
                 ),
             ],
           ),
