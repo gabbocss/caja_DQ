@@ -232,8 +232,25 @@ class ImprimirPedidoService {
     add(_escCondensedOff);
   }
 
+  /// Nombres genéricos del sistema; no se imprimen como camarero.
+  static const _nombresCamareroGenericos = {
+    'Mesero',
+    'CLIENTE QR',
+    'Buffet',
+    'Reserva',
+    'Asporto',
+  };
+
+  /// True si [nombre] es un camarero real (p. ej. tras escanear QR personal).
+  bool _esNombreCamareroImprimible(String? nombre) {
+    final n = nombre?.trim() ?? '';
+    if (n.isEmpty) return false;
+    return !_nombresCamareroGenericos.contains(n);
+  }
+
   /// Genera el payload completo del ticket (ESC/POS + texto) según la configuración.
   /// [etiquetaCabecera] sustituye "MESA N" (p. ej. "ASPORTO").
+  /// [nombreCamarero] se imprime encima de la mesa del pie si es un nombre real.
   Future<List<int>> _generarPayloadTicket(
     ConfiguracionImpresion config,
     int mesaNumero,
@@ -242,11 +259,15 @@ class ImprimirPedidoService {
     String? horaLlegada,
     String? notasReserva,
     String? etiquetaCabecera,
+    String? nombreCamarero,
   }) async {
     final cabeceraMesa =
         (etiquetaCabecera != null && etiquetaCabecera.trim().isNotEmpty)
             ? etiquetaCabecera.trim()
             : 'MESA $mesaNumero';
+    final camareroPie = _esNombreCamareroImprimible(nombreCamarero)
+        ? nombreCamarero!.trim()
+        : null;
     final out = <int>[];
     void add(List<int> bytes) => out.addAll(bytes);
     void addStr(String s) => out.addAll(utf8.encode(_textoImpresora(s)));
@@ -349,6 +370,10 @@ class ImprimirPedidoService {
       add(_gsSize(config.escalaAnchoCabecera, config.escalaAltoCabecera));
     } else {
       add(_escTamanioCabecera(config));
+    }
+    // Nombre del camarero justo encima de la mesa del pie (pedidos web con QR).
+    if (camareroPie != null) {
+      addStr(_aplicarMargen('      $camareroPie\n', margenEsp));
     }
     addStr(_aplicarMargen('      $cabeceraMesa\n', margenEsp));
     if (usarNumerico) {
@@ -707,6 +732,7 @@ class ImprimirPedidoService {
       pedido.mesaNumero,
       numeroTicket,
       pedido.items,
+      nombreCamarero: pedido.usuarioCamarero,
     );
     await _enviarAImpresora(host, port, payload);
   }
@@ -1237,6 +1263,7 @@ class ImprimirPedidoService {
         horaLlegada: horaLlegada,
         notasReserva: notasReserva,
         etiquetaCabecera: etiquetaCabecera,
+        nombreCamarero: pedido.usuarioCamarero,
       );
       final ok = await _enviarAImpresora(ip, port, payload);
       if (!ok) {

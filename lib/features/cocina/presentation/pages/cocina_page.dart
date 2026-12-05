@@ -750,7 +750,18 @@ class _PedidoCard extends StatelessWidget {
     final esQR = pedido.origen == OrigenPedido.qr;
     final esWeb = pedido.origen == OrigenPedido.web;
     final esDeCliente = esQR || esWeb;
-    
+    // Nombres genéricos del sistema; solo mostramos camareros reales (QR personal).
+    const nombresGenericos = {
+      'Mesero',
+      'CLIENTE QR',
+      'Buffet',
+      'Reserva',
+      'Asporto',
+    };
+    final nombreCamarero = pedido.usuarioCamarero.trim();
+    final mostrarCamarero =
+        nombreCamarero.isNotEmpty && !nombresGenericos.contains(nombreCamarero);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -814,24 +825,44 @@ class _PedidoCard extends StatelessWidget {
           
           Row(
             children: [
-              // Número de mesa
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.black38,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'MESA ${pedido.mesaNumero}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1,
+              // Nombre del camarero encima del número de mesa
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (mostrarCamarero) ...[
+                    Text(
+                      nombreCamarero,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black38,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'MESA ${pedido.mesaNumero}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              
+
               const Spacer(),
               
               // Tiempo de espera con actualización en tiempo real
