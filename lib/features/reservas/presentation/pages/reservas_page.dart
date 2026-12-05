@@ -477,16 +477,28 @@ class _ReservasPageState extends State<ReservasPage>
     }
   }
 
-  /// Imprime mesas asignadas del día de la agenda (excluye asporto y canceladas).
+  /// Imprime mesas asignadas de la franja activa (comida o cena).
   Future<void> _imprimirMesasAsignadasDia(ReservasProvider provider) async {
+    if (_franjaActiva != FranjaReserva.comida &&
+        _franjaActiva != FranjaReserva.cena) {
+      _snack(
+        'Elige la pestaña de comida o cena para imprimir sus mesas',
+        Colors.orange,
+      );
+      return;
+    }
+
     final relevantes = provider.reservasDelDia.where((r) {
       if (r.estado == EstadoReserva.cancelada) return false;
       if (r.numeroPersonas <= 0) return false; // asporto
-      return true;
+      return clasificarReserva(r, _horarios) == _franjaActiva;
     }).toList();
 
     if (relevantes.isEmpty) {
-      _snack('No hay reservas para imprimir', Colors.orange);
+      _snack(
+        'No hay reservas de ${_franjaActiva.etiqueta} para imprimir',
+        Colors.orange,
+      );
       return;
     }
 
@@ -501,9 +513,13 @@ class _ReservasPageState extends State<ReservasPage>
         reservasConMesa: conMesa,
         reservasSinMesa: sinMesa,
         dia: provider.diaAgenda,
+        etiquetaFranja: _franjaActiva.etiqueta,
       );
       if (mounted) {
-        _snack('Lista de mesas enviada a imprimir', const Color(0xFF00D9A5));
+        _snack(
+          'Lista de mesas (${_franjaActiva.etiqueta}) enviada a imprimir',
+          const Color(0xFF00D9A5),
+        );
       }
     } catch (e) {
       _snack('Error al imprimir: $e', Colors.red);
@@ -707,7 +723,7 @@ class _ReservasPageState extends State<ReservasPage>
                 IconButton(
                   onPressed: () => _imprimirMesasAsignadasDia(provider),
                   icon: const Icon(Icons.print),
-                  tooltip: 'Imprimir mesas asignadas del día',
+                  tooltip: 'Imprimir mesas de la franja activa (comida/cena)',
                 ),
               IconButton(
                 onPressed: provider.sincronizando ? null : provider.sincronizar,

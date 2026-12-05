@@ -867,12 +867,13 @@ class ImprimirPedidoService {
     await _enviarAImpresoraCocina(payload);
   }
 
-  /// Lista de mesas asignadas del día (3 columnas) + aviso de sin mesa.
+  /// Lista de mesas asignadas de una franja (comida/cena) + aviso de sin mesa.
   /// Destino: configurable en Reservas → «Lista de mesas».
   Future<void> imprimirMesasAsignadasDia({
     required List<Reserva> reservasConMesa,
     required int reservasSinMesa,
     DateTime? dia,
+    String? etiquetaFranja,
   }) async {
     if (reservasConMesa.isEmpty && reservasSinMesa <= 0) return;
     final config = await ConfiguracionImpresionService.instance.cargar();
@@ -881,6 +882,7 @@ class ImprimirPedidoService {
       reservasConMesa: reservasConMesa,
       reservasSinMesa: reservasSinMesa,
       dia: dia,
+      etiquetaFranja: etiquetaFranja,
     );
     await _enviarAImpresoraListaMesas(payload);
   }
@@ -898,6 +900,7 @@ class ImprimirPedidoService {
     required List<Reserva> reservasConMesa,
     required int reservasSinMesa,
     DateTime? dia,
+    String? etiquetaFranja,
   }) async {
     final out = <int>[];
     void add(List<int> bytes) => out.addAll(bytes);
@@ -907,9 +910,12 @@ class ImprimirPedidoService {
     final sep = _lineaSeparadora(config);
     final usarNumerico = config.modoTamanio == 'numerico';
     final fecha = dia ?? DateTime.now();
+    final franja = (etiquetaFranja != null && etiquetaFranja.isNotEmpty)
+        ? ' $etiquetaFranja'
+        : '';
     final titulo =
         'Reservas ${fecha.day.toString().padLeft(2, '0')}/'
-        '${fecha.month.toString().padLeft(2, '0')}';
+        '${fecha.month.toString().padLeft(2, '0')}$franja';
 
     add(_escInit);
     for (var i = 0; i < config.margenSuperiorLineas; i++) addStr('\n');

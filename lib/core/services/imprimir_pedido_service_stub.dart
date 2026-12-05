@@ -58,11 +58,12 @@ class ImprimirPedidoService {
   /// No-op en web/stub (lista paellas).
   Future<void> imprimirListaPaellas(List<String> lineas) async {}
 
-  /// No-op en web/stub (mesas asignadas del día).
+  /// No-op en web/stub (mesas asignadas de la franja).
   Future<void> imprimirMesasAsignadasDia({
     required List<Reserva> reservasConMesa,
     required int reservasSinMesa,
     DateTime? dia,
+    String? etiquetaFranja,
   }) async {}
 
   /// No-op en web/stub (aviso barra).
