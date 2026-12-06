@@ -42,7 +42,14 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
   @override
   void initState() {
     super.initState();
-    _cargarProductos();
+    // Pintar al instante si la carta ya está en memoria (p. ej. tras categorías).
+    final enMemoria =
+        ReservaCartaCacheService.instance.productosEnMemoria();
+    if (enMemoria.isNotEmpty) {
+      _productos = enMemoria;
+      _cargandoProductos = false;
+    }
+    _cargarProductos(usarCachePrimero: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<PedidosMobileProvider>().loadCuentaMesa(widget.numeroMesa);
@@ -73,14 +80,30 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
     });
   }
 
-  /// En móvil cliente pide la carta al servidor (isAvailable actualizado);
-  /// si no hay red, usa la caché. En local, Isar.
-  Future<void> _cargarProductos() async {
+  /// Carga la carta. Con [usarCachePrimero] pinta desde memoria y refresca
+  /// stock en segundo plano (sin spinner). En local, Isar.
+  Future<void> _cargarProductos({bool usarCachePrimero = false}) async {
     try {
       final List<Producto> productos;
       if (sl.isRegistered<ApiClient>()) {
-        productos = await ReservaCartaCacheService.instance
-            .cargarPreferiendoRemoto(() => sl<ApiClient>().obtenerProductos());
+        Future<List<Producto>> obtenerRemotos() =>
+            sl<ApiClient>().obtenerProductos();
+        if (usarCachePrimero) {
+          productos = await ReservaCartaCacheService.instance
+              .cargarPreferiendoCache(
+            obtenerRemotos,
+            onActualizado: (actualizados) {
+              if (!mounted) return;
+              setState(() {
+                _productos = actualizados;
+                _cargandoProductos = false;
+              });
+            },
+          );
+        } else {
+          productos = await ReservaCartaCacheService.instance
+              .cargarPreferiendoRemoto(obtenerRemotos);
+        }
       } else {
         productos = await DatabaseService.instance.obtenerProductos();
       }
@@ -532,12 +555,13 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                   );
                 },
                 onEnviar: () async {
-                  final itemsCarrito = mobileProvider.carritoMesa(widget.numeroMesa);
-                  // Refrescar disponibilidad antes de validar/enviar
-                  await _cargarProductos();
-                  if (!context.mounted) return;
-                  final result = _validarStockCarrito(itemsCarrito, _productos);
-                  if (result.ajustes.isNotEmpty || result.agotados.isNotEmpty) {
+                  final itemsCarrito =
+                      mobileProvider.carritoMesa(widget.numeroMesa);
+                  // Validar con la carta ya cargada (sin GET extra al tocar Enviar).
+                  final result =
+                      _validarStockCarrito(itemsCarrito, _productos);
+                  if (result.ajustes.isNotEmpty ||
+                      result.agotados.isNotEmpty) {
                     await _mostrarDialogoValidacionStock(
                       context,
                       result.ajustes,
@@ -546,7 +570,8 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                     );
                     return;
                   }
-                  final ok = await mobileProvider.sendOrder(widget.numeroMesa);
+                  final ok =
+                      await mobileProvider.sendOrder(widget.numeroMesa);
                   if (!context.mounted) return;
                   if (ok) {
                     Navigator.of(context).pop();
@@ -558,8 +583,8 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                       ),
                     );
                   } else {
-                    // Refrescar carta para marcar platos agotados como no seleccionables
-                    await _cargarProductos();
+                    // Tras error de stock del servidor, refrescar carta en remoto.
+                    await _cargarProductos(usarCachePrimero: false);
                     if (!context.mounted) return;
                     final msg = mobileProvider.error ?? 'Error al enviar';
                     final lower = msg.toLowerCase();

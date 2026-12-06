@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/core.dart';
@@ -238,7 +240,6 @@ class PedidosMobileProvider extends ChangeNotifier {
       if (sl.isRegistered<ApiClient>()) {
         // El LocalServer asigna precios oficiales al recibir el POST.
         await sl<ApiClient>().guardarPedido(pedido);
-        await loadMesasConCuentaAbierta();
       } else {
         await DatabaseService.instance.asignarPreciosOficiales(pedido);
         await DatabaseService.instance.guardarPedido(pedido);
@@ -247,15 +248,17 @@ class PedidosMobileProvider extends ChangeNotifier {
           await DatabaseService.instance.decrementarStock(item.productoId, item.cantidad);
         }
         await DatabaseService.instance.actualizarEstadoMesa(numeroMesa, EstadoMesa.ocupada);
-        await loadMesasConCuentaAbierta();
       }
 
+      // Vaciar carrito y marcar cuenta abierta en local; la UI vuelve a mesas
+      // y MesasPage recarga al montar (sin awaits extra aquí).
       _carritoByMesa[numeroMesa] = [];
       _aperturaByMesa.remove(numeroMesa);
-      await loadCuentaMesa(numeroMesa);
-      await loadMesasConCuentaAbierta();
+      _mesasConCuentaAbierta = {..._mesasConCuentaAbierta, numeroMesa};
       _enviando = false;
       notifyListeners();
+      // Refresco en segundo plano (no bloquea el retorno a mesas).
+      unawaited(loadMesasConCuentaAbierta());
       return true;
     } catch (e) {
       final raw = e.toString();

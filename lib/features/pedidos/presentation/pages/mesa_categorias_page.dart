@@ -199,8 +199,8 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
           mobileProvider.vaciarCarritoPendiente(numeroMesa);
           return true;
         case _DecisionSalidaMesa.enviar:
-          final productos = await _obtenerProductos();
-          final result = _validarStockCarrito(items, productos);
+          // Validar con carta ya en memoria (sin GET al tocar Enviar).
+          final result = _validarStockCarrito(items, _productos);
           if (result.ajustes.isNotEmpty || result.agotados.isNotEmpty) {
             await showDialog<void>(
               context: context,
@@ -615,10 +615,13 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
                     );
                   },
                   onEnviar: () async {
-                    final itemsCarrito = mobileProvider.carritoMesa(widget.numeroMesa);
-                    final productos = await _obtenerProductos();
-                    final result = _validarStockCarrito(itemsCarrito, productos);
-                    if (result.ajustes.isNotEmpty || result.agotados.isNotEmpty) {
+                    final itemsCarrito =
+                        mobileProvider.carritoMesa(widget.numeroMesa);
+                    // Validar con carta ya cargada (sin GET al tocar Enviar).
+                    final result =
+                        _validarStockCarrito(itemsCarrito, _productos);
+                    if (result.ajustes.isNotEmpty ||
+                        result.agotados.isNotEmpty) {
                       if (!context.mounted) return;
                       await showDialog<void>(
                         context: context,
@@ -649,7 +652,8 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
                       );
                       return;
                     }
-                    final ok = await mobileProvider.sendOrder(widget.numeroMesa);
+                    final ok =
+                        await mobileProvider.sendOrder(widget.numeroMesa);
                     if (!context.mounted) return;
                     if (ok) {
                       Navigator.of(context).pop();
@@ -661,7 +665,7 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
                         ),
                       );
                     } else {
-                      // Refrescar carta para marcar platos agotados como no seleccionables
+                      // Tras error de stock del servidor, refrescar carta.
                       final productos = await _obtenerProductos();
                       if (mounted) setState(() => _productos = productos);
                       if (!context.mounted) return;

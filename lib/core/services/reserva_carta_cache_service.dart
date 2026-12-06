@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory, File;
 
@@ -19,6 +20,10 @@ class ReservaCartaCacheService {
 
   /// Caché en memoria (web y respaldo tras un guardado fallido).
   List<Producto>? _memoria;
+
+  /// Snapshot síncrono de la carta en memoria (vacío si aún no se ha cargado).
+  List<Producto> productosEnMemoria() =>
+      List<Producto>.from(_memoria ?? const []);
 
   Future<String> _rutaArchivo() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -93,5 +98,31 @@ class ReservaCartaCacheService {
       debugPrint('ReservaCartaCache: remoto falló, usando caché: $e');
       return cargar();
     }
+  }
+
+  /// Cache-first: si hay carta en memoria/disco la devuelve al instante.
+  /// Si [refrescarEnSegundoPlano] es true y hay caché, actualiza desde remoto
+  /// sin bloquear y notifica con [onActualizado].
+  /// Sin caché, espera al remoto (igual que [cargarPreferiendoRemoto]).
+  Future<List<Producto>> cargarPreferiendoCache(
+    Future<List<Producto>> Function() obtenerRemotos, {
+    bool refrescarEnSegundoPlano = true,
+    void Function(List<Producto> productos)? onActualizado,
+  }) async {
+    final cached = await cargar();
+    if (cached.isEmpty) {
+      return cargarPreferiendoRemoto(obtenerRemotos);
+    }
+    if (refrescarEnSegundoPlano) {
+      unawaited(() async {
+        try {
+          final productos = await cargarPreferiendoRemoto(obtenerRemotos);
+          onActualizado?.call(productos);
+        } catch (e) {
+          debugPrint('ReservaCartaCache: refresco en segundo plano falló: $e');
+        }
+      }());
+    }
+    return cached;
   }
 }
