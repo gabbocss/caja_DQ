@@ -18,6 +18,8 @@ const { run: runMigrations } = require('./migrate');
 
 const PORT = Number(process.env.PORT || 8888);
 const HOST = process.env.HOST || '0.0.0.0';
+/** Límite de body JSON (catálogo con fotos base64 puede superar 2 MB). */
+const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 32 * 1024 * 1024);
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -38,16 +40,36 @@ function send(res, status, body, extraHeaders = {}) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     req.on('data', (chunk) => {
-      data += chunk;
-      if (data.length > 2 * 1024 * 1024) {
-        reject(new Error('Body demasiado grande'));
-        req.destroy();
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        // No destruir el socket a ciegas: provoca errno 104 en el cliente.
+        const err = new Error(
+          `Body demasiado grande (máx ${MAX_BODY_BYTES} bytes)`,
+        );
+        err.statusCode = 413;
+        fail(err);
+        req.resume();
+        return;
       }
+      chunks.push(chunk);
     });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', fail);
   });
 }
 
@@ -466,7 +488,8 @@ async function handle(req, res) {
     send(res, 404, { error: 'Not Found', path });
   } catch (e) {
     console.error(e);
-    send(res, 500, { error: String(e.message || e) });
+    const status = Number(e && e.statusCode) || 500;
+    send(res, status, { error: String(e.message || e) });
   }
 }
 

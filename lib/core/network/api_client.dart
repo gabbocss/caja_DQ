@@ -30,16 +30,24 @@ class ApiClient {
   // ==================== PRODUCTOS ====================
 
   /// Sustituye el catálogo completo en el servidor central (POST array JSON).
+  ///
+  /// Omite `imagen` (fotos base64): el VPS las rechazaba al superar ~2 MB y
+  /// cerraba la conexión (errno 104). Reservas/móvil no usan esas fotos.
   Future<int> subirCatalogoProductos(List<Producto> productos) async {
     final uri = _apiUri(ApiEndpoints.productos);
     try {
+      final payload = productos.map((p) {
+        final jsonMap = p.toJson();
+        jsonMap['imagen'] = null;
+        return jsonMap;
+      }).toList();
       final response = await _client.post(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },
-        body: json.encode(productos.map((p) => p.toJson()).toList()),
+        body: json.encode(payload),
       );
       if (response.statusCode == 200 || response.statusCode == 201) {
         return productos.length;

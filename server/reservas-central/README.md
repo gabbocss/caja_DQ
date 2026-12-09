@@ -84,6 +84,7 @@ curl -s http://127.0.0.1:8888/api/reservas
 | `PORT` | `8888` | Puerto HTTP |
 | `HOST` | `0.0.0.0` | Interfaz |
 | `DATA_DIR` | `./data` | JSON legacy (productos, compra, …) |
+| `MAX_BODY_BYTES` | `33554432` (32 MB) | Límite del body JSON (p. ej. POST `/api/productos`) |
 | `RESERVAS_PURGE_MS` | `2592000000` (30 días) | Borra reservas operativas antiguas por `fecha_hora_llegada` |
 | `PG_POOL_MAX` | `10` | Tamaño del pool `pg` |
 
