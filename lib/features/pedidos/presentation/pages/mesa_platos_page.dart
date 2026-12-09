@@ -555,6 +555,7 @@ class _MesaPlatosPageState extends State<MesaPlatosPage> {
                   );
                 },
                 onEnviar: () async {
+                  if (mobileProvider.enviando) return;
                   final itemsCarrito =
                       mobileProvider.carritoMesa(widget.numeroMesa);
                   // Validar con la carta ya cargada (sin GET extra al tocar Enviar).

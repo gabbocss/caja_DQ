@@ -2731,6 +2731,8 @@ class _PedidosPageState extends State<PedidosPage> {
   }
 
   Future<void> _enviarPedido() async {
+    if (_enviando) return;
+
     final tieneApertura = _adultosBuffet > 0 || _ninosBuffet > 0 || _cubiertos > 0;
     if (_carrito.isEmpty && !tieneApertura) {
       ScaffoldMessenger.of(context).showSnackBar(

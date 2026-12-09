@@ -199,6 +199,7 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
           mobileProvider.vaciarCarritoPendiente(numeroMesa);
           return true;
         case _DecisionSalidaMesa.enviar:
+          if (mobileProvider.enviando) return false;
           // Validar con carta ya en memoria (sin GET al tocar Enviar).
           final result = _validarStockCarrito(items, _productos);
           if (result.ajustes.isNotEmpty || result.agotados.isNotEmpty) {
@@ -615,6 +616,7 @@ class _MesaCategoriasPageState extends State<MesaCategoriasPage> {
                     );
                   },
                   onEnviar: () async {
+                    if (mobileProvider.enviando) return;
                     final itemsCarrito =
                         mobileProvider.carritoMesa(widget.numeroMesa);
                     // Validar con carta ya cargada (sin GET al tocar Enviar).

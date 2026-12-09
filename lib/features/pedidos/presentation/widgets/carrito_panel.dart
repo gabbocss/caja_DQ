@@ -597,13 +597,30 @@ class CarritoPanel extends StatelessWidget {
                           : MaterialTapTargetSize.padded,
                     ),
                     child: enviando
-                        ? SizedBox(
-                            width: compacto ? 18 : 22,
-                            height: compacto ? 18 : 22,
-                            child: const CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              valueColor: AlwaysStoppedAnimation(Colors.white),
-                            ),
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: compacto ? 16 : 18,
+                                height: compacto ? 16 : 18,
+                                child: const CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  valueColor:
+                                      AlwaysStoppedAnimation(Colors.white),
+                                ),
+                              ),
+                              SizedBox(width: compacto ? 8 : 10),
+                              Text(
+                                'ENVIANDO...',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: fontBoton,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ],
                           )
                         : Text(
                             'ENVIAR',

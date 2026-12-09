@@ -190,8 +190,11 @@ class PedidosMobileProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Envía el pedido de la mesa (DB o API según esté registrado ApiClient)
+  /// Envía el pedido de la mesa (DB o API según esté registrado ApiClient).
+  /// Ignora toques repetidos mientras ya hay un envío en curso.
   Future<bool> sendOrder(int numeroMesa) async {
+    if (_enviando) return false;
+
     final carrito = carritoMesa(numeroMesa);
     final apertura = aperturaMesa(numeroMesa);
     final tieneApertura = apertura.tieneApertura;
