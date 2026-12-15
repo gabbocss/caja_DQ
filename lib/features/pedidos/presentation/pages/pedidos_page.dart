@@ -7,48 +7,20 @@ import '../../../../core/core.dart';
 import '../../../../core/services/registro_pago_service.dart';
 import '../../../estadisticas/data/estadisticas_service.dart';
 import '../../domain/division_cuenta.dart';
+import '../../domain/sugerencias_redondeo.dart';
 import '../providers/pedidos_provider.dart';
 import '../utils/carrito_orden_utils.dart';
 import '../widgets/categoria_selector.dart';
 import '../widgets/producto_grid.dart';
 import '../widgets/carrito_panel.dart';
+import '../widgets/dialogo_cobro_mesa.dart';
 import '../widgets/dialogo_edicion_consumo.dart';
 import '../widgets/dialogo_orden_plato.dart';
 import '../models/linea_consumo_editable.dart';
+import '../models/metodo_pago_cuenta.dart';
 import '../models/modificacion_consumo_rechazada.dart';
 
-/// Forma de pago elegida en el modal de cobro.
-enum MetodoPagoCuenta {
-  efectivo,
-  tarjeta,
-  otros,
-}
-
-extension MetodoPagoCuentaExt on MetodoPagoCuenta {
-  String get etiquetaImpresion {
-    switch (this) {
-      case MetodoPagoCuenta.efectivo:
-        return 'efectivo';
-      case MetodoPagoCuenta.tarjeta:
-        return 'tarjeta';
-      case MetodoPagoCuenta.otros:
-        return 'otros';
-    }
-  }
-
-  String get nombreUI {
-    switch (this) {
-      case MetodoPagoCuenta.efectivo:
-        return 'Efectivo';
-      case MetodoPagoCuenta.tarjeta:
-        return 'Tarjeta';
-      case MetodoPagoCuenta.otros:
-        return 'Otros';
-    }
-  }
-}
-
-enum _PasoDialogoPagos { menu, importe }
+export '../models/metodo_pago_cuenta.dart';
 
 /// Página principal de toma de pedidos (UI servidor / escritorio).
 /// En móvil el flujo usa [MesaPlatosPage], que mantiene el grid sin popularidad ni iconos compactos.
@@ -79,6 +51,8 @@ class _PedidosPageState extends State<PedidosPage> {
   int _cubiertos = 0;
   /// Personas que aún deben pagar al dividir (por mesa). Baja al cobrar una cuota.
   final Map<int, int> _personasRestantesDivisionPorMesa = {};
+  /// Cubiertos/buffet de referencia al último sync (para detectar altas/bajas).
+  final Map<int, int> _personasBaseDivisionPorMesa = {};
   /// Cuota fijada a mano tras redondeo/descuento (por mesa). Se invalida si piden más.
   final Map<int, double> _cuotaAcordadaPorMesa = {};
   /// Búsqueda de platos dentro de la categoría activa (campo siempre visible).
@@ -647,7 +621,20 @@ class _PedidosPageState extends State<PedidosPage> {
   void _limpiarPersonasDivisionMesa([int? mesa]) {
     final m = mesa ?? _mesaSeleccionada;
     _personasRestantesDivisionPorMesa.remove(m);
+    _personasBaseDivisionPorMesa.remove(m);
     _cuotaAcordadaPorMesa.remove(m);
+  }
+
+  /// Alinea el contador de personas con cubiertos/buffet actuales.
+  void _sincronizarPersonasDivisionConConsumo([int? mesa]) {
+    final m = mesa ?? _mesaSeleccionada;
+    final sync = DivisionCuenta.sincronizarPersonasConConsumo(
+      liveOriginales: _personasOriginalesMesa(),
+      baseAnterior: _personasBaseDivisionPorMesa[m],
+      restantesAnterior: _personasRestantesDivisionPorMesa[m],
+    );
+    _personasBaseDivisionPorMesa[m] = sync.base;
+    _personasRestantesDivisionPorMesa[m] = sync.restantes;
   }
 
   double? _cuotaAcordadaMesa([int? mesa]) =>
@@ -662,13 +649,14 @@ class _PedidosPageState extends State<PedidosPage> {
     _cuotaAcordadaPorMesa.remove(mesa ?? _mesaSeleccionada);
   }
 
-  /// Si el importe coincide con una cuota (teórica o acordada), baja el contador.
+  /// Si el importe coincide con cuota(s), baja el contador en [cuotasCobradas].
   void _registrarCuotaPersonaSiAplica({
     required double importeCobrado,
     required double partePorPersona,
     required int personasAntes,
     double? cuotaAcordada,
     bool forzarCuota = false,
+    int cuotasCobradas = 1,
   }) {
     _guardarPersonasDivisionMesa(
       DivisionCuenta.personasTrasCobro(
@@ -677,6 +665,7 @@ class _PedidosPageState extends State<PedidosPage> {
         personasAntes: personasAntes,
         cuotaAcordada: cuotaAcordada,
         forzarCuota: forzarCuota,
+        cuotasCobradas: cuotasCobradas,
       ),
     );
   }
@@ -834,8 +823,10 @@ class _PedidosPageState extends State<PedidosPage> {
       await DatabaseService.instance
           .sincronizarPendienteMesaDesdeCobros(_mesaSeleccionada);
     }
-    // Al cambiar el consumo, los céntimos del redondeo vuelven al reparto.
+    // Al cambiar el consumo, los céntimos del redondeo vuelven al reparto
+    // y los cubiertos nuevos actualizan el nº de personas a dividir.
     _invalidarCuotaAcordadaPorNuevosPedidos();
+    _sincronizarPersonasDivisionConConsumo();
   }
 
   /// Persiste el cobro en servidor o BD local.
@@ -849,6 +840,7 @@ class _PedidosPageState extends State<PedidosPage> {
     double? cuotaAcordada,
     bool esRedondeoCuota = false,
     int personasAntes = 1,
+    int cuotasCobradas = 1,
   }) async {
     final numero = _mesaSeleccionada;
     try {
@@ -857,6 +849,7 @@ class _PedidosPageState extends State<PedidosPage> {
         importeCobrado: importe,
         personasAntes: personasAntes,
         usandoCuotaAcordada: esRedondeoCuota,
+        cuotasCobradas: cuotasCobradas,
       );
       final cierraConDescuento = restoCondonar > 0.009;
 
@@ -894,6 +887,7 @@ class _PedidosPageState extends State<PedidosPage> {
         importeCobrado: importe.clamp(0, pendienteAntes).toDouble(),
         personasAntes: personasAntes,
         usandoCuotaAcordada: esRedondeoCuota,
+        cuotasCobradas: cuotasCobradas,
       );
       final esTotal = pagoTotal ||
           importe >= pendienteAntes - 0.009 ||
@@ -1175,6 +1169,7 @@ class _PedidosPageState extends State<PedidosPage> {
     double? cuotaAcordada,
     bool esRedondeoCuota = false,
     int personasAntes = 1,
+    int cuotasCobradas = 1,
   }) async {
     if (importeIntroducido <= 0) {
       if (!mounted) return null;
@@ -1193,6 +1188,7 @@ class _PedidosPageState extends State<PedidosPage> {
       importeCobrado: importeIntroducido.clamp(0, pendienteAntes).toDouble(),
       personasAntes: personasAntes,
       usandoCuotaAcordada: esRedondeoCuota,
+      cuotasCobradas: cuotasCobradas,
     );
     final esPagoTotal = importeIntroducido >= pendienteAntes - 0.009 ||
         restoCondonar > 0.009;
@@ -1213,6 +1209,7 @@ class _PedidosPageState extends State<PedidosPage> {
       cuotaAcordada: cuotaAcordada,
       esRedondeoCuota: esRedondeoCuota,
       personasAntes: personasAntes,
+      cuotasCobradas: cuotasCobradas,
     );
 
     if (!mounted || resultado == null) return null;
@@ -1302,24 +1299,31 @@ class _PedidosPageState extends State<PedidosPage> {
     return false;
   }
 
-  /// Diálogo para introducir un descuento manual (total o por persona).
-  Future<({TipoDescuentoCuenta tipo, ResultadoDescuentoManual calc})?>
-      _mostrarDialogoImporteDescuento({
+  /// Diálogo para ajustar el importe a pagar (por cuota o total) con redondeos.
+  Future<({TipoAjusteCuenta tipo, ResultadoAjusteCuenta calc})?>
+      _mostrarDialogoAjuste({
     required BuildContext context,
     required double pendiente,
     required double parteTeorica,
     required int personas,
+    double? cuotaActual,
   }) async {
-    final controller = TextEditingController();
-    var tipo = TipoDescuentoCuenta.porPersona;
+    final baseInicial = (cuotaActual != null && cuotaActual > 0.009)
+        ? cuotaActual
+        : (personas > 1 ? parteTeorica : pendiente);
+    final controller = TextEditingController(
+      text: baseInicial > 0.009 ? baseInicial.toStringAsFixed(2) : '',
+    );
+    var tipo =
+        personas > 1 ? TipoAjusteCuenta.porCuota : TipoAjusteCuenta.total;
 
     final resultado = await showDialog<
-        ({TipoDescuentoCuenta tipo, ResultadoDescuentoManual calc})>(
+        ({TipoAjusteCuenta tipo, ResultadoAjusteCuenta calc})>(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setLocal) {
-            double? parseDto() {
+            double? parseImporte() {
               final t = controller.text.replaceAll(',', '.').trim();
               if (t.isEmpty) return null;
               final v = double.tryParse(t);
@@ -1327,14 +1331,80 @@ class _PedidosPageState extends State<PedidosPage> {
               return v;
             }
 
-            final preview = parseDto() == null
+            final baseRef = tipo == TipoAjusteCuenta.porCuota
+                ? parteTeorica
+                : pendiente;
+            final sugerencias = SugerenciasRedondeo.para(baseRef);
+
+            final objetivo = parseImporte();
+            final preview = objetivo == null
                 ? null
-                : DivisionCuenta.calcularDescuentoManual(
+                : DivisionCuenta.calcularAjusteManual(
                     tipo: tipo,
-                    importeDescuento: parseDto()!,
+                    importeObjetivo: objetivo,
                     pendiente: pendiente,
                     personas: personas,
                   );
+
+            final valorAjustado = preview == null
+                ? null
+                : (tipo == TipoAjusteCuenta.porCuota
+                    ? preview.cuotaAcordada
+                    : preview.importeTotal);
+            final alerta = valorAjustado == null
+                ? null
+                : SugerenciasRedondeo.mensajeAlertaAjuste(
+                    base: baseRef,
+                    objetivo: valorAjustado,
+                  );
+
+            Future<void> aplicar() async {
+              if (preview == null) return;
+              if (alerta != null) {
+                final ok = await showDialog<bool>(
+                  context: ctx,
+                  builder: (confirmCtx) => AlertDialog(
+                    backgroundColor: const Color(0xFF16213E),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    title: const Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded,
+                            color: Color(0xFFFF9800)),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Confirmar ajuste',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                    content: Text(
+                      '$alerta\n\n¿Seguro que quiere aplicar este importe?',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(confirmCtx).pop(false),
+                        child: const Text('Cancelar'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.of(confirmCtx).pop(true),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFFF9800),
+                          foregroundColor: Colors.black87,
+                        ),
+                        child: const Text('Confirmar'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok != true || !ctx.mounted) return;
+              }
+              Navigator.of(ctx).pop((tipo: tipo, calc: preview));
+            }
 
             return AlertDialog(
               backgroundColor: const Color(0xFF16213E),
@@ -1343,9 +1413,9 @@ class _PedidosPageState extends State<PedidosPage> {
               ),
               title: const Row(
                 children: [
-                  Icon(Icons.discount_outlined, color: Color(0xFFBB86FC)),
+                  Icon(Icons.tune, color: Color(0xFF00D9A5)),
                   SizedBox(width: 8),
-                  Text('Descuento', style: TextStyle(color: Colors.white)),
+                  Text('Ajuste', style: TextStyle(color: Colors.white)),
                 ],
               ),
               content: Column(
@@ -1358,21 +1428,27 @@ class _PedidosPageState extends State<PedidosPage> {
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                   const SizedBox(height: 12),
-                  SegmentedButton<TipoDescuentoCuenta>(
+                  SegmentedButton<TipoAjusteCuenta>(
                     segments: const [
                       ButtonSegment(
-                        value: TipoDescuentoCuenta.porPersona,
-                        label: Text('Por persona'),
+                        value: TipoAjusteCuenta.porCuota,
+                        label: Text('Por cuota'),
                         icon: Icon(Icons.person_outline, size: 18),
                       ),
                       ButtonSegment(
-                        value: TipoDescuentoCuenta.total,
-                        label: Text('Del total'),
+                        value: TipoAjusteCuenta.total,
+                        label: Text('Total'),
                         icon: Icon(Icons.receipt_long_outlined, size: 18),
                       ),
                     ],
                     selected: {tipo},
-                    onSelectionChanged: (s) => setLocal(() => tipo = s.first),
+                    onSelectionChanged: (s) => setLocal(() {
+                      tipo = s.first;
+                      final base = tipo == TipoAjusteCuenta.porCuota
+                          ? parteTeorica
+                          : pendiente;
+                      controller.text = base.toStringAsFixed(2);
+                    }),
                     style: ButtonStyle(
                       foregroundColor: WidgetStateProperty.resolveWith(
                         (states) => states.contains(WidgetState.selected)
@@ -1381,8 +1457,8 @@ class _PedidosPageState extends State<PedidosPage> {
                       ),
                       backgroundColor: WidgetStateProperty.resolveWith(
                         (states) => states.contains(WidgetState.selected)
-                            ? const Color(0xFF6A4C93)
-                            : const Color(0xFF0F3460),
+                            ? const Color(0xFF0F3460)
+                            : const Color(0xFF0A2540),
                       ),
                     ),
                   ),
@@ -1399,13 +1475,15 @@ class _PedidosPageState extends State<PedidosPage> {
                       fontWeight: FontWeight.bold,
                     ),
                     decoration: InputDecoration(
-                      labelText: tipo == TipoDescuentoCuenta.porPersona
-                          ? 'Descuento por persona'
-                          : 'Descuento del total',
+                      labelText: tipo == TipoAjusteCuenta.porCuota
+                          ? 'Importe por cuota'
+                          : 'Importe a pagar',
                       labelStyle: const TextStyle(color: Colors.white54),
                       prefixText: '€ ',
-                      prefixStyle: const TextStyle(
-                        color: Color(0xFFBB86FC),
+                      prefixStyle: TextStyle(
+                        color: alerta != null
+                            ? const Color(0xFFFF9800)
+                            : const Color(0xFF00D9A5),
                         fontSize: 20,
                       ),
                       filled: true,
@@ -1413,17 +1491,89 @@ class _PedidosPageState extends State<PedidosPage> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: alerta != null
+                              ? const Color(0xFFFF9800)
+                              : Colors.white24,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: alerta != null
+                              ? const Color(0xFFFF9800)
+                              : const Color(0xFF00D9A5),
+                          width: 1.5,
+                        ),
+                      ),
                     ),
                     onChanged: (_) => setLocal(() {}),
                   ),
+                  if (sugerencias.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Sugerencia de redondeo',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final s in sugerencias)
+                          OutlinedButton(
+                            onPressed: () => setLocal(() {
+                              controller.text = s.toStringAsFixed(2);
+                            }),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF00D9A5),
+                              side: const BorderSide(color: Color(0xFF00D9A5)),
+                            ),
+                            child: Text('€${s.toStringAsFixed(2)}'),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (alerta != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF9800).withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFF9800)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            color: Color(0xFFFF9800),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              alerta,
+                              style: const TextStyle(
+                                color: Color(0xFFFFCC80),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (preview != null) ...[
                     const SizedBox(height: 12),
                     Text(
-                      tipo == TipoDescuentoCuenta.porPersona
-                          ? 'Nueva cuota: €${preview.cuotaAcordada!.toStringAsFixed(2)}'
-                              ' (−€${preview.descuentoAplicado.toStringAsFixed(2)})'
-                          : 'Pendiente tras descuento: '
-                              '€${(pendiente - preview.descuentoAplicado).toStringAsFixed(2)}',
+                      tipo == TipoAjusteCuenta.porCuota
+                          ? 'Cuota a cobrar: €${preview.cuotaAcordada!.toStringAsFixed(2)}'
+                              '${preview.cuotaTeorica != null ? ' (teórica €${preview.cuotaTeorica!.toStringAsFixed(2)})' : ''}'
+                          : 'A cobrar ahora: €${preview.importeTotal!.toStringAsFixed(2)}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: Color(0xFF00D9A5),
@@ -1440,16 +1590,14 @@ class _PedidosPageState extends State<PedidosPage> {
                   child: const Text('Cancelar'),
                 ),
                 FilledButton(
-                  onPressed: preview == null
-                      ? null
-                      : () => Navigator.of(ctx).pop((
-                            tipo: tipo,
-                            calc: preview,
-                          )),
+                  onPressed: preview == null ? null : aplicar,
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFBB86FC),
+                    backgroundColor: alerta != null
+                        ? const Color(0xFFFF9800)
+                        : const Color(0xFF00D9A5),
+                    foregroundColor: Colors.black87,
                   ),
-                  child: const Text('Aplicar'),
+                  child: Text(alerta != null ? 'Aplicar…' : 'Aplicar'),
                 ),
               ],
             );
@@ -1465,7 +1613,7 @@ class _PedidosPageState extends State<PedidosPage> {
     );
   }
 
-  /// Modal de pagos: primero importe/división, luego forma de pago.
+  /// Modal de pagos (dos columnas: total/personalizado + división por cuotas).
   Future<void> _mostrarDialogoPagos() async {
     if (_cuentaActual.isEmpty) {
       if (!mounted) return;
@@ -1478,795 +1626,148 @@ class _PedidosPageState extends State<PedidosPage> {
       return;
     }
 
-    final importeController = TextEditingController();
-    final importeRecibidoController = TextEditingController();
-    MetodoPagoCuenta? metodoSeleccionado;
-    // Primero se elige cuánto cobrar; después la forma de pago.
-    var paso = _PasoDialogoPagos.importe;
-    var procesando = false;
-    var personasDivision = _personasParaDividirCuenta().clamp(1, 99);
-    /// Descuento por persona aplicado en este cobro (aún sin confirmar el pago).
-    var descuentoCuotaActivo = false;
-
-    double? parseImporte() {
-      final t = importeController.text
-          .replaceAll(',', '.')
-          .trim()
-          .toLowerCase();
-      if (t.isEmpty || t == 'infinity' || t == 'nan') return null;
-      final v = double.tryParse(t);
-      if (v == null || v.isNaN || v.isInfinite || v < 0) return null;
-      return v;
-    }
-
-    double? parseImporteRecibido() {
-      final t = importeRecibidoController.text
-          .replaceAll(',', '.')
-          .trim()
-          .toLowerCase();
-      if (t.isEmpty || t == 'infinity' || t == 'nan') return null;
-      final v = double.tryParse(t);
-      if (v == null || v.isNaN || v.isInfinite || v < 0) return null;
-      return v;
-    }
-
     await _sincronizarPendientesCuentaMesa();
     if (!mounted) return;
 
-    var pendienteInicial = _totalPendienteMesa;
-    _guardarPersonasDivisionMesa(personasDivision);
-
-    // Prefijar importe al abrir (antes se rellenaba al elegir el método).
-    if (pendienteInicial.isFinite && pendienteInicial > 0.009) {
-      if (_cuotaAcordadaMesa() != null) {
-        importeController.text = DivisionCuenta.importeSugerido(
-          pendiente: pendienteInicial,
-          personas: personasDivision,
-          cuotaAcordada: _cuotaAcordadaMesa(),
-        ).toStringAsFixed(2);
-      } else {
-        importeController.text = pendienteInicial.toStringAsFixed(2);
-      }
+    final pendienteInicial = _importeCobroSeguro(
+      _totalPendienteMesa,
+      _totalCuentaBrutaMesa(),
+    );
+    if (!pendienteInicial.isFinite || pendienteInicial <= 0.009) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No hay importe pendiente válido en la mesa'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
     }
 
-    await showDialog<void>(
+    // Cubiertos / buffet vivos (no quedarse en el valor de al abrir la mesa).
+    _sincronizarPersonasDivisionConConsumo();
+    final personasIniciales = _personasParaDividirCuenta().clamp(1, 99);
+
+    await DialogoCobroMesa.mostrar(
       context: context,
-      barrierDismissible: !procesando,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final pendiente = _importeCobroSeguro(
-              _totalPendienteMesa,
-              pendienteInicial,
-            );
-            final importe = parseImporte() ?? 0;
-            final pendienteValido =
-                pendiente.isFinite && pendiente > 0.009;
-            final cuotaAcordada = _cuotaAcordadaMesa();
-            final parteTeorica = pendienteValido && personasDivision >= 1
-                ? DivisionCuenta.partePorPersona(pendiente, personasDivision)
-                : 0.0;
-            final partePorPersona = DivisionCuenta.importeSugerido(
-              pendiente: pendienteValido ? pendiente : 0,
-              personas: personasDivision,
-              cuotaAcordada: cuotaAcordada,
-            );
-            final usandoCuotaAcordada = descuentoCuotaActivo ||
-                DivisionCuenta.esImporteCuotaAcordada(
-                  importeCobrado: importe,
-                  cuotaAcordada: cuotaAcordada,
-                );
-            final restoAlCerrar = DivisionCuenta.restoACondonarAlCerrarConCuota(
-              pendienteAntes: pendiente,
-              importeCobrado: importe,
-              personasAntes: personasDivision,
-              usandoCuotaAcordada: usandoCuotaAcordada,
-            );
-            final esCobroTotal = pendienteValido &&
-                importe > 0 &&
-                (importe >= pendiente - 0.009 || restoAlCerrar > 0.009);
-            // Vista previa de vuelto si reciben más del pendiente (aplica al cobrar en efectivo).
-            final double? vuelto = esCobroTotal &&
-                    restoAlCerrar <= 0.009 &&
-                    importe > pendiente + 0.009
-                ? (importe - pendiente).toDouble()
-                : null;
+      mesaNumero: _mesaSeleccionada,
+      pendienteInicial: pendienteInicial,
+      personasIniciales: personasIniciales,
+      cuotaAcordadaInicial: _cuotaAcordadaMesa(),
+      leerPendienteActual: () => _importeCobroSeguro(_totalPendienteMesa, 0),
+      leerPersonasActual: () {
+        _sincronizarPersonasDivisionConConsumo();
+        return _personasParaDividirCuenta().clamp(1, 99);
+      },
+      leerCuotaAcordadaActual: _cuotaAcordadaMesa,
+      onPersonasChanged: (personas) {
+        _guardarPersonasDivisionMesa(personas);
+        // Base = cubiertos reales; el +/- manual solo mueve restantes.
+        _personasBaseDivisionPorMesa[_mesaSeleccionada] =
+            _personasOriginalesMesa().clamp(1, 99);
+        _invalidarCuotaAcordadaPorNuevosPedidos();
+      },
+      onAbrirDescuento: (personas) async {
+        final pendiente = _importeCobroSeguro(_totalPendienteMesa, 0);
+        if (!pendiente.isFinite || pendiente <= 0.009) return null;
+        final n = personas.clamp(1, 99);
+        final parte = DivisionCuenta.partePorPersona(pendiente, n);
+        final resultado = await _mostrarDialogoAjuste(
+          context: context,
+          pendiente: pendiente,
+          parteTeorica: parte,
+          personas: n,
+          cuotaActual: _cuotaAcordadaMesa(),
+        );
+        if (resultado == null || !mounted) return null;
 
-            void aplicarDivisionEnImporte() {
-              if (personasDivision < 1) return;
-              final p = _importeCobroSeguro(
-                _totalPendienteMesa,
-                pendienteInicial,
-              );
-              if (!p.isFinite || p <= 0.009) return;
-              final sugerido = DivisionCuenta.importeSugerido(
-                pendiente: p,
-                personas: personasDivision,
-                cuotaAcordada: _cuotaAcordadaMesa(),
-              );
-              importeController.text = sugerido.toStringAsFixed(2);
-              descuentoCuotaActivo = false;
-            }
+        if (resultado.tipo == TipoAjusteCuenta.total) {
+          final importe = resultado.calc.importeTotal;
+          if (importe == null || importe <= 0.009) return null;
+          // No registra descuento: solo fija el importe a cobrar en el modal.
+          return (
+            pendiente: pendiente,
+            importeSugerido: importe,
+            cuotaAcordada: null,
+          );
+        }
 
-            void actualizarPersonasDivision(int nuevo) {
-              personasDivision = nuevo.clamp(1, 99);
-              _guardarPersonasDivisionMesa(personasDivision);
-              // Cambiar personas invalida la cuota fija previa.
-              _invalidarCuotaAcordadaPorNuevosPedidos();
-              aplicarDivisionEnImporte();
-            }
-
-            Future<void> abrirDialogoDescuento() async {
-              final p = _importeCobroSeguro(
-                _totalPendienteMesa,
-                pendienteInicial,
-              );
-              if (!p.isFinite || p <= 0.009) return;
-              final resultado = await _mostrarDialogoImporteDescuento(
-                context: ctx,
-                pendiente: p,
-                parteTeorica: DivisionCuenta.partePorPersona(
-                  p,
-                  personasDivision,
-                ),
-                personas: personasDivision,
-              );
-              if (resultado == null || !ctx.mounted) return;
-
-              if (resultado.tipo == TipoDescuentoCuenta.total) {
-                setDialogState(() => procesando = true);
-                final pendienteTras =
-                    await _aplicarDescuentoTotalEnSistema(
-                  importe: resultado.calc.descuentoAplicado,
-                );
-                if (!ctx.mounted) return;
-                if (pendienteTras == null) {
-                  setDialogState(() => procesando = false);
-                  return;
-                }
-                if (pendienteTras <= 0.009) {
-                  _limpiarPersonasDivisionMesa();
-                  Navigator.of(ctx).pop();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Descuento de €${resultado.calc.descuentoAplicado.toStringAsFixed(2)} aplicado. Cuenta cerrada.',
-                        ),
-                        backgroundColor: const Color(0xFF00D9A5),
-                      ),
-                    );
-                  }
-                  return;
-                }
-                pendienteInicial = pendienteTras;
-                setDialogState(() {
-                  procesando = false;
-                  descuentoCuotaActivo = false;
-                  personasDivision = _personasParaDividirCuenta();
-                  if (_cuotaAcordadaMesa() != null) {
-                    aplicarDivisionEnImporte();
-                  } else {
-                    importeController.text =
-                        pendienteTras.toStringAsFixed(2);
-                  }
-                });
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Descuento de €${resultado.calc.descuentoAplicado.toStringAsFixed(2)} sobre el total registrado en caja',
-                      ),
-                      backgroundColor: const Color(0xFFBB86FC),
-                    ),
-                  );
-                }
-                return;
-              }
-
-              // Por persona: fija cuota y rellena el importe a cobrar.
-              final cuota = resultado.calc.cuotaAcordada;
-              if (cuota == null) return;
-              _guardarCuotaAcordadaMesa(cuota);
-              setDialogState(() {
-                descuentoCuotaActivo = true;
-                importeController.text = cuota.toStringAsFixed(2);
-              });
-            }
-
-            Future<void> confirmar() async {
-              if (!pendienteValido) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('No hay importe pendiente válido en la mesa'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-                return;
-              }
-              final valor = parseImporte();
-              if (valor == null || valor <= 0) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('Introduzca un importe válido'),
-                    backgroundColor: Colors.orange,
-                  ),
-                );
-                return;
-              }
-              if (metodoSeleccionado == null) return;
-
-              double? recibidoEfectivo;
-              if (metodoSeleccionado == MetodoPagoCuenta.efectivo) {
-                recibidoEfectivo = parseImporteRecibido();
-                if (recibidoEfectivo == null ||
-                    recibidoEfectivo + 0.009 < valor) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(
-                      content: Text('Importe recibido insuficiente'),
-                      backgroundColor: Colors.orange,
-                    ),
-                  );
-                  return;
-                }
-              }
-
-              final personasAntes = personasDivision;
-              final parteAntes = parteTeorica;
-              final cuotaAntes = _cuotaAcordadaMesa();
-              final esDescuentoCuota = descuentoCuotaActivo ||
-                  DivisionCuenta.esImporteCuotaAcordada(
-                    importeCobrado: valor,
-                    cuotaAcordada: cuotaAntes,
-                  );
-              final cuotaAGuardar = esDescuentoCuota
-                  ? (descuentoCuotaActivo ? valor : (cuotaAntes ?? valor))
-                  : null;
-
-              setDialogState(() => procesando = true);
-
-              final resultado = await _confirmarCobro(
-                metodo: metodoSeleccionado!,
-                importeIntroducido: valor,
-                importeRecibidoEfectivo: recibidoEfectivo,
-                cuotaTeorica: esDescuentoCuota ? parteAntes : null,
-                cuotaAcordada: cuotaAGuardar,
-                esRedondeoCuota: esDescuentoCuota,
-                personasAntes: personasAntes,
-              );
-              if (!ctx.mounted) return;
-
-              if (resultado == true) {
-                _limpiarPersonasDivisionMesa();
-                Navigator.of(ctx).pop();
-                return;
-              }
-
-              if (resultado == false) {
-                if (esDescuentoCuota && cuotaAGuardar != null) {
-                  _guardarCuotaAcordadaMesa(cuotaAGuardar);
-                }
-                _registrarCuotaPersonaSiAplica(
-                  importeCobrado: valor.clamp(0, pendiente).toDouble(),
-                  partePorPersona: parteAntes,
-                  personasAntes: personasAntes,
-                  cuotaAcordada: cuotaAGuardar ?? cuotaAntes,
-                  forzarCuota: esDescuentoCuota,
-                );
-                pendienteInicial = _totalPendienteMesa;
-                if (pendienteInicial <= 0.009) {
-                  _limpiarPersonasDivisionMesa();
-                  Navigator.of(ctx).pop();
-                  return;
-                }
-                // Tras cuota/parte: volver a elegir cuánto cobrar.
-                setDialogState(() {
-                  procesando = false;
-                  metodoSeleccionado = null;
-                  paso = _PasoDialogoPagos.importe;
-                  descuentoCuotaActivo = false;
-                  personasDivision = _personasParaDividirCuenta();
-                  aplicarDivisionEnImporte();
-                });
-                return;
-              }
-
-              setDialogState(() => procesando = false);
-            }
-
-            Future<void> irAFormaDePago() async {
-              if (!pendienteValido) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('No hay importe pendiente válido en la mesa'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-                return;
-              }
-              final valor = parseImporte();
-              if (valor == null || valor <= 0) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('Introduzca un importe válido'),
-                    backgroundColor: Colors.orange,
-                  ),
-                );
-                return;
-              }
-              importeRecibidoController.text = valor.toStringAsFixed(2);
-              setDialogState(() {
-                paso = _PasoDialogoPagos.menu;
-                metodoSeleccionado = null;
-              });
-            }
-
-            Widget botonMetodoPago(
-              MetodoPagoCuenta metodo,
-              String label,
-              IconData icon,
-            ) {
-              final sel = metodoSeleccionado == metodo;
-              return Expanded(
-                child: Material(
-                  color: sel
-                      ? const Color(0xFF00D9A5)
-                      : const Color(0xFF0F3460),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: procesando
-                        ? null
-                        : () => setDialogState(() {
-                              metodoSeleccionado = metodo;
-                              if (metodo != MetodoPagoCuenta.efectivo) {
-                                importeRecibidoController.text =
-                                    (parseImporte() ?? 0).toStringAsFixed(2);
-                              }
-                            }),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Column(
-                        children: [
-                          Icon(
-                            icon,
-                            color: sel ? Colors.black87 : Colors.white70,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            label,
-                            style: TextStyle(
-                              color: sel ? Colors.black87 : Colors.white70,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-
-            Widget contenido;
-            if (paso == _PasoDialogoPagos.menu) {
-              final aCobrar = parseImporte() ?? 0;
-              final recibido = parseImporteRecibido() ?? 0;
-              final vueltoEfectivo =
-                  metodoSeleccionado == MetodoPagoCuenta.efectivo &&
-                          recibido >= aCobrar
-                      ? recibido - aCobrar
-                      : null;
-              contenido = Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'A cobrar: €${aCobrar.toStringAsFixed(2)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Color(0xFF00D9A5),
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Pendiente mesa: €${pendiente.toStringAsFixed(2)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white54, fontSize: 13),
-                  ),
-                  if (procesando) ...[
-                    const SizedBox(height: 20),
-                    const Center(
-                      child: CircularProgressIndicator(
-                        color: Color(0xFFBB86FC),
-                      ),
-                    ),
-                  ] else ...[
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        botonMetodoPago(
-                          MetodoPagoCuenta.efectivo,
-                          'Efectivo',
-                          Icons.payments,
-                        ),
-                        const SizedBox(width: 8),
-                        botonMetodoPago(
-                          MetodoPagoCuenta.tarjeta,
-                          'Tarjeta',
-                          Icons.credit_card,
-                        ),
-                        const SizedBox(width: 8),
-                        botonMetodoPago(
-                          MetodoPagoCuenta.otros,
-                          'Otros',
-                          Icons.more_horiz,
-                        ),
-                      ],
-                    ),
-                    if (metodoSeleccionado == MetodoPagoCuenta.efectivo) ...[
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: importeRecibidoController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: const TextStyle(color: Colors.white),
-                        decoration: InputDecoration(
-                          labelText: 'Importe recibido',
-                          labelStyle: const TextStyle(color: Colors.white54),
-                          filled: true,
-                          fillColor: const Color(0xFF0F3460),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onChanged: (_) => setDialogState(() {}),
-                      ),
-                      if (vueltoEfectivo != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          'Vuelto: €${vueltoEfectivo.toStringAsFixed(2)}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      ],
-                    ],
-                    if (metodoSeleccionado == MetodoPagoCuenta.tarjeta) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'Cobre €${aCobrar.toStringAsFixed(2)} en el datáfono',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.orange.shade200,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              );
-            } else {
-              contenido = Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Mesa $_mesaSeleccionada',
-                    style: const TextStyle(color: Colors.white70, fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Pendiente: €${pendiente.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      color: Color(0xFF00D9A5),
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: importeController,
-                    enabled: !procesando,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: 'Importe a cobrar',
-                      labelStyle: const TextStyle(color: Colors.white54),
-                      prefixText: '€ ',
-                      prefixStyle: const TextStyle(
-                        color: Color(0xFF00D9A5),
-                        fontSize: 22,
-                      ),
-                      filled: true,
-                      fillColor: const Color(0xFF0F3460),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onChanged: (_) => setDialogState(() {
-                      final v = parseImporte();
-                      final cuota = _cuotaAcordadaMesa();
-                      descuentoCuotaActivo = v != null &&
-                          cuota != null &&
-                          (v - cuota).abs() <= 0.009;
-                    }),
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F3460).withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFFBB86FC).withValues(alpha: 0.45),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Dividir cuenta',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Color(0xFFBB86FC),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            IconButton(
-                              onPressed: procesando
-                                  ? null
-                                  : () => setDialogState(() {
-                                        actualizarPersonasDivision(
-                                          personasDivision - 1,
-                                        );
-                                      }),
-                              icon: const Icon(Icons.remove_circle_outline),
-                              color: Colors.white70,
-                            ),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              child: Text(
-                                '$personasDivision',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: procesando
-                                  ? null
-                                  : () => setDialogState(() {
-                                        actualizarPersonasDivision(
-                                          personasDivision + 1,
-                                        );
-                                      }),
-                              icon: const Icon(Icons.add_circle_outline),
-                              color: Colors.white70,
-                            ),
-                          ],
-                        ),
-                        Text(
-                          personasDivision == 1
-                              ? '1 persona'
-                              : '$personasDivision personas',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white54,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          cuotaAcordada != null
-                              ? 'Cuota fijada: €${cuotaAcordada.toStringAsFixed(2)}'
-                                  ' (teórica €${parteTeorica.toStringAsFixed(2)})'
-                              : '€${parteTeorica.toStringAsFixed(2)} por persona',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Color(0xFF00D9A5),
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton(
-                              onPressed: procesando
-                                  ? null
-                                  : () => setDialogState(() {
-                                        aplicarDivisionEnImporte();
-                                      }),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFBB86FC),
-                                side: const BorderSide(
-                                  color: Color(0xFFBB86FC),
-                                ),
-                              ),
-                              child: Text(
-                                'Usar parte (€${partePorPersona.toStringAsFixed(2)})',
-                              ),
-                            ),
-                            FilledButton.tonal(
-                              onPressed: procesando
-                                  ? null
-                                  : () => abrirDialogoDescuento(),
-                              style: FilledButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                backgroundColor: const Color(0xFF6A4C93),
-                              ),
-                              child: const Text('Descuento'),
-                            ),
-                            if (cuotaAcordada != null)
-                              TextButton(
-                                onPressed: procesando
-                                    ? null
-                                    : () => setDialogState(() {
-                                          _invalidarCuotaAcordadaPorNuevosPedidos();
-                                          descuentoCuotaActivo = false;
-                                          aplicarDivisionEnImporte();
-                                        }),
-                                child: const Text(
-                                  'Quitar cuota fija',
-                                  style: TextStyle(color: Colors.white54),
-                                ),
-                              ),
-                          ],
-                        ),
-                        if (descuentoCuotaActivo || cuotaAcordada != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            personasDivision > 1
-                                ? 'Sin pedidos nuevos, el resto también pagará esta cuota. '
-                                    'Si piden más, los céntimos entran en el nuevo reparto.'
-                                : 'Último comensal: el resto de céntimos se registrará como descuento al confirmar.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.purple.shade200,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (importe > 0 &&
-                      importe < pendiente - 0.009 &&
-                      restoAlCerrar <= 0.009) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Pago parcial: quedarán €${(pendiente - importe).toStringAsFixed(2)} pendientes',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.orange.shade300,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                  if (restoAlCerrar > 0.009) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Se condonarán €${restoAlCerrar.toStringAsFixed(2)} (descuento en caja) y se cerrará la cuenta',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.purple.shade200,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                  if (vuelto != null && vuelto > 0.009) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF00D9A5).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFF00D9A5)),
-                      ),
-                      child: Text(
-                        'Vuelto (efectivo): €${vuelto.toStringAsFixed(2)}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Color(0xFF00D9A5),
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: procesando ? null : irAFormaDePago,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFBB86FC),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: Text(
-                      esCobroTotal
-                          ? 'Continuar — cobro total'
-                          : 'Continuar — pago parcial',
-                    ),
-                  ),
-                ],
-              );
-            }
-
-            return AlertDialog(
-              backgroundColor: const Color(0xFF16213E),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-              title: Row(
-                children: [
-                  const Icon(Icons.payments, color: Color(0xFFBB86FC)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      paso == _PasoDialogoPagos.importe
-                          ? 'Cobro'
-                          : 'Forma de pago',
-                      style: const TextStyle(color: Colors.white, fontSize: 18),
-                    ),
-                  ),
-                ],
-              ),
-              content: contenido,
-              actions: [
-                if (paso == _PasoDialogoPagos.menu)
-                  TextButton(
-                    onPressed: procesando
-                        ? null
-                        : () => setDialogState(() {
-                              paso = _PasoDialogoPagos.importe;
-                              metodoSeleccionado = null;
-                            }),
-                    child: const Text('Atrás'),
-                  ),
-                TextButton(
-                  onPressed: procesando ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancelar'),
-                ),
-                if (paso == _PasoDialogoPagos.menu)
-                  FilledButton(
-                    onPressed: procesando || metodoSeleccionado == null
-                        ? null
-                        : confirmar,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF00D9A5),
-                      foregroundColor: Colors.black87,
-                    ),
-                    child: const Text('Confirmar cobro'),
-                  ),
-              ],
-            );
-          },
+        final cuota = resultado.calc.cuotaAcordada;
+        if (cuota == null) return null;
+        _guardarCuotaAcordadaMesa(cuota);
+        _guardarPersonasDivisionMesa(n);
+        return (
+          pendiente: pendiente,
+          importeSugerido: cuota,
+          cuotaAcordada: cuota,
         );
       },
-    );
+      onConfirmar: (resultado) async {
+        final pendiente = _importeCobroSeguro(_totalPendienteMesa, 0);
+        final personasAntes = _personasParaDividirCuenta().clamp(1, 99);
+        final parteTeorica =
+            DivisionCuenta.partePorPersona(pendiente, personasAntes);
+        final cuotaAntes = _cuotaAcordadaMesa();
+        final nCuotas = resultado.cuotasCobradas.clamp(0, personasAntes);
 
-    importeController.dispose();
-    importeRecibidoController.dispose();
+        final esCobroCuotas = resultado.esCobroCuotas && nCuotas >= 1;
+        final esDescuentoCuota = esCobroCuotas
+            ? (cuotaAntes != null &&
+                DivisionCuenta.esImporteNCuotas(
+                  importeCobrado: resultado.importeACobrar,
+                  partePorPersona: parteTeorica,
+                  cuotas: nCuotas,
+                  cuotaAcordada: cuotaAntes,
+                ))
+            : DivisionCuenta.esImporteCuotaAcordada(
+                importeCobrado: resultado.importeACobrar,
+                cuotaAcordada: cuotaAntes,
+              );
+
+        final forzarCuota = esCobroCuotas || esDescuentoCuota;
+        final cuotaAGuardar = (esDescuentoCuota ||
+                (esCobroCuotas && cuotaAntes != null))
+            ? (cuotaAntes ??
+                (nCuotas > 0
+                    ? resultado.importeACobrar / nCuotas
+                    : resultado.importeACobrar))
+            : null;
+
+        final cobro = await _confirmarCobro(
+          metodo: resultado.metodo,
+          importeIntroducido: resultado.importeACobrar,
+          importeRecibidoEfectivo: resultado.importeRecibidoEfectivo,
+          cuotaTeorica: forzarCuota ? parteTeorica : null,
+          cuotaAcordada: cuotaAGuardar,
+          esRedondeoCuota: esDescuentoCuota ||
+              (esCobroCuotas && cuotaAntes != null),
+          personasAntes: personasAntes,
+          cuotasCobradas: esCobroCuotas ? nCuotas : 1,
+        );
+
+        if (cobro == true) {
+          _limpiarPersonasDivisionMesa();
+          return true;
+        }
+        if (cobro == false) {
+          if (cuotaAGuardar != null &&
+              (esDescuentoCuota || esCobroCuotas)) {
+            _guardarCuotaAcordadaMesa(cuotaAGuardar);
+          }
+          _registrarCuotaPersonaSiAplica(
+            importeCobrado:
+                resultado.importeACobrar.clamp(0, pendiente).toDouble(),
+            partePorPersona: parteTeorica,
+            personasAntes: personasAntes,
+            cuotaAcordada: cuotaAGuardar ?? cuotaAntes,
+            forzarCuota: forzarCuota,
+            cuotasCobradas: esCobroCuotas ? nCuotas : 1,
+          );
+          return false;
+        }
+        return null;
+      },
+    );
   }
 
   /// Imprime el ticket de cuenta de la mesa (platos y total) en la impresora configurada.
@@ -2898,7 +2399,9 @@ class _PedidosPageState extends State<PedidosPage> {
       _invalidarCuotaAcordadaPorNuevosPedidos();
 
       // Actualizar cuenta actual y mesas con cuenta abierta
-      _cargarCuentaMesa(_mesaSeleccionada);
+      await _cargarCuentaMesa(_mesaSeleccionada);
+      // Tras recargar ítems: cubiertos nuevos entran en el reparto.
+      _sincronizarPersonasDivisionConConsumo();
       _cargarMesasConCuentaAbierta();
       _cargarPopularidadProductos();
 

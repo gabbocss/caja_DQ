@@ -272,6 +272,73 @@ void main() {
         0,
       );
     });
+
+    test('varias cuotas de golpe bajan el contador en N', () {
+      final restantes = DivisionCuenta.personasTrasCobro(
+        importeCobrado: 44,
+        partePorPersona: 22,
+        personasAntes: 4,
+        cuotaAcordada: 22,
+        forzarCuota: true,
+        cuotasCobradas: 2,
+      );
+      expect(restantes, 2);
+      expect(
+        DivisionCuenta.esImporteNCuotas(
+          importeCobrado: 66,
+          partePorPersona: 22.3,
+          cuotas: 3,
+          cuotaAcordada: 22,
+        ),
+        isTrue,
+      );
+    });
+
+    test('condona resto al pagar todas las cuotas restantes de golpe', () {
+      expectCasi(
+        DivisionCuenta.restoACondonarAlCerrarConCuota(
+          pendienteAntes: 45.80,
+          importeCobrado: 44,
+          personasAntes: 2,
+          usandoCuotaAcordada: true,
+          cuotasCobradas: 2,
+        ),
+        1.80,
+      );
+    });
+  });
+
+  group('DivisionCuenta.sincronizarPersonasConConsumo', () {
+    test('añadir cubierto sin cuotas cobradas actualiza el número', () {
+      final s = DivisionCuenta.sincronizarPersonasConConsumo(
+        liveOriginales: 4,
+        baseAnterior: 3,
+        restantesAnterior: 3,
+      );
+      expect(s.restantes, 4);
+      expect(s.base, 4);
+    });
+
+    test('con una cuota cobrada, el cubierto nuevo suma a los restantes', () {
+      // 3 comensales, 1 pagó → restan 2; llega 1 cubierto → restan 3.
+      final s = DivisionCuenta.sincronizarPersonasConConsumo(
+        liveOriginales: 4,
+        baseAnterior: 3,
+        restantesAnterior: 2,
+      );
+      expect(s.restantes, 3);
+      expect(s.base, 4);
+    });
+
+    test('subida manual por encima de cubiertos se respeta si nadie pagó', () {
+      final s = DivisionCuenta.sincronizarPersonasConConsumo(
+        liveOriginales: 3,
+        baseAnterior: 3,
+        restantesAnterior: 5,
+      );
+      expect(s.restantes, 5);
+      expect(s.base, 3);
+    });
   });
 
   group('Cuota acordada — sin pedidos nuevos vs con pedidos nuevos', () {
@@ -368,6 +435,51 @@ void main() {
         32.45,
       );
     });
+
+    test(
+      'cuota 20 de 20.20: al pedir más, los 0.20 del que se fue vuelven al reparto',
+      () {
+        // 3 × 20.20 = 60.60; fijan cuota a 20; uno paga; piden +10.
+        final cuenta = [pedidoCon(precio: 60.60, cantidad: 1)];
+        var personas = 3;
+        const teorica = 20.20;
+        const cuotaFija = 20.0;
+
+        aplicarPagoSobreCuenta(cuenta, cuotaFija);
+        personas = DivisionCuenta.personasTrasCobro(
+          importeCobrado: cuotaFija,
+          partePorPersona: teorica,
+          personasAntes: personas,
+          cuotaAcordada: cuotaFija,
+          forzarCuota: true,
+        );
+        expect(personas, 2);
+        // 60.60 − 20 = 40.60 → incluye los 0.20 no condonados del que pagó.
+        expectCasi(pendienteTotal(cuenta), 40.60);
+
+        cuenta.add(pedidoCon(precio: 10, cantidad: 1, nombre: 'Extra'));
+        final pendiente = pendienteTotal(cuenta); // 50.60
+        expectCasi(pendiente, 50.60);
+        // Cuota invalidada: 50.60 / 2 = 25.30 (céntimos del que se fue incluidos).
+        expectCasi(
+          DivisionCuenta.importeSugerido(
+            pendiente: pendiente,
+            personas: personas,
+            cuotaAcordada: null,
+          ),
+          25.30,
+        );
+        // Sin el extra: 40.60 / 2 = 20.30 (= 20.20 + 0.10 del que se fue).
+        expectCasi(
+          DivisionCuenta.importeSugerido(
+            pendiente: 40.60,
+            personas: 2,
+            cuotaAcordada: null,
+          ),
+          20.30,
+        );
+      },
+    );
   });
 
   group('División + aplicarPagoSobreCuenta (flujo real de cuenta)', () {
