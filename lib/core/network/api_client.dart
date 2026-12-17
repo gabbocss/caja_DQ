@@ -22,6 +22,18 @@ class ApiClient {
 
   Uri _apiUri(String path) => ApiEndpoints.uri(this.baseUrl, path);
 
+  /// Extrae `error` del JSON de respuesta o cae al mensaje por defecto.
+  String _mensajeErrorApi(http.Response response, String fallback) {
+    try {
+      final data = json.decode(response.body);
+      if (data is Map && data['error'] != null) {
+        final err = data['error'].toString().trim();
+        if (err.isNotEmpty) return err;
+      }
+    } catch (_) {}
+    return '$fallback: ${response.statusCode}';
+  }
+
   /// Cierra el cliente HTTP
   void dispose() {
     _client.close();
@@ -825,6 +837,98 @@ class ApiClient {
     if (response.statusCode != 200) {
       throw Exception('Error al eliminar evento: ${response.statusCode}');
     }
+  }
+
+  /// GET /api/bonos-regalo
+  Future<List<Map<String, dynamic>>> listarBonosRegalo({
+    bool soloDisponibles = false,
+    bool soloCanjeados = false,
+  }) async {
+    final query = <String, String>{};
+    if (soloDisponibles) query['disponibles'] = '1';
+    if (soloCanjeados) query['canjeados'] = '1';
+    final uri = query.isEmpty
+        ? _apiUri(ApiEndpoints.bonosRegalo)
+        : _apiUri(ApiEndpoints.bonosRegalo).replace(queryParameters: query);
+    final response = await _client.get(
+      uri,
+      headers: {'Accept': 'application/json'},
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Error al listar bonos regalo: ${response.statusCode}');
+    }
+    final data = json.decode(response.body) as List<dynamic>;
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  /// POST /api/bonos-regalo
+  Future<Map<String, dynamic>> crearBonoRegalo(
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _client.post(
+      _apiUri(ApiEndpoints.bonosRegalo),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: json.encode(body),
+    );
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      throw Exception(
+        _mensajeErrorApi(response, 'Error al crear bono regalo'),
+      );
+    }
+    return Map<String, dynamic>.from(json.decode(response.body) as Map);
+  }
+
+  /// GET /api/bonos-regalo/codigo/:codigo
+  Future<Map<String, dynamic>?> buscarBonoRegaloPorCodigo(String codigo) async {
+    final response = await _client.get(
+      ApiEndpoints.bonoRegaloCodigo(baseUrl, codigo),
+      headers: {'Accept': 'application/json'},
+    );
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      throw Exception('Error al buscar bono: ${response.statusCode}');
+    }
+    return Map<String, dynamic>.from(json.decode(response.body) as Map);
+  }
+
+  /// POST /api/bonos-regalo/:id/canjear
+  Future<Map<String, dynamic>> canjearBonoRegalo(
+    String id, {
+    String? notas,
+  }) async {
+    final response = await _client.post(
+      ApiEndpoints.bonoRegaloCanjear(baseUrl, id),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: json.encode({
+        if (notas != null && notas.trim().isNotEmpty) 'notas': notas.trim(),
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw Exception(
+        _mensajeErrorApi(response, 'Error al canjear bono'),
+      );
+    }
+    return Map<String, dynamic>.from(json.decode(response.body) as Map);
+  }
+
+  /// POST /api/bonos-regalo/:id/reactivar
+  Future<Map<String, dynamic>> reactivarBonoRegalo(String id) async {
+    final response = await _client.post(
+      ApiEndpoints.bonoRegaloReactivar(baseUrl, id),
+      headers: {'Accept': 'application/json'},
+    );
+    if (response.statusCode != 200) {
+      throw Exception(
+        _mensajeErrorApi(response, 'Error al reactivar bono'),
+      );
+    }
+    return Map<String, dynamic>.from(json.decode(response.body) as Map);
   }
 
   /// GET /api/analytics/contexto-dia?fecha=

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../bonos_regalo/presentation/pages/bonos_regalo_page.dart';
 import '../../data/caja_service.dart'
     if (dart.library.html) '../../data/caja_service_stub.dart';
 import '../../domain/entities/caja_resumen_sesion.dart';
@@ -113,6 +114,15 @@ class _CajaPageState extends State<CajaPage> {
                   subtitulo: 'Arqueo del efectivo y cierre del turno',
                   onTap: () => _navegar(const CierreCajaPage()),
                   habilitado: _resumen?.tieneSesion == true,
+                ),
+                const SizedBox(height: 12),
+                _opcion(
+                  icon: Icons.card_giftcard,
+                  color: const Color(0xFFE94560),
+                  titulo: 'Bonos regalo',
+                  subtitulo:
+                      'Generar códigos, texto libre y marcar canjeados',
+                  onTap: () => _navegar(const BonosRegaloPage()),
                 ),
                 const SizedBox(height: 32),
                 _historialCierres(),

@@ -13,6 +13,7 @@ const contextoStore = require('./contexto_store');
 const marketingStore = require('./marketing_store');
 const prediccionStore = require('./prediccion_store');
 const clienteStore = require('./cliente_store');
+const bonosStore = require('./bonos_store');
 const db = require('./db');
 const { run: runMigrations } = require('./migrate');
 
@@ -91,6 +92,7 @@ async function healthPayload() {
       productos: 'postgresql',
       listaCompra: 'postgresql',
       supermercados: 'postgresql',
+      bonosRegalo: 'postgresql',
     },
   };
 }
@@ -115,6 +117,7 @@ function apiIndexPayload() {
       prediccion: '/api/analytics/prediccion',
       campanias: '/api/marketing/campanias',
       eventos: '/api/marketing/eventos',
+      bonosRegalo: '/api/bonos-regalo',
       clientes: '/api/clientes',
       clienteFicha: '/api/clientes/:id',
       health: '/health',
@@ -485,6 +488,82 @@ async function handle(req, res) {
       }
     }
 
+    if (method === 'GET' && path === '/api/bonos-regalo') {
+      send(
+        res,
+        200,
+        await bonosStore.listar({
+          soloDisponibles: url.searchParams.get('disponibles') === '1',
+          soloCanjeados: url.searchParams.get('canjeados') === '1',
+        }),
+      );
+      return;
+    }
+
+    if (method === 'POST' && path === '/api/bonos-regalo') {
+      const raw = await readBody(req);
+      const data = JSON.parse(raw || '{}');
+      try {
+        send(res, 201, await bonosStore.crear(data));
+      } catch (err) {
+        send(res, 400, { error: String(err.message || err) });
+      }
+      return;
+    }
+
+    const bonoCodigoMatch = path.match(
+      /^\/api\/bonos-regalo\/codigo\/([^/]+)$/,
+    );
+    if (method === 'GET' && bonoCodigoMatch) {
+      const bono = await bonosStore.buscarPorCodigo(
+        decodeURIComponent(bonoCodigoMatch[1]),
+      );
+      if (!bono) {
+        send(res, 404, { error: 'Bono no encontrado' });
+        return;
+      }
+      send(res, 200, bono);
+      return;
+    }
+
+    const bonoCanjearMatch = path.match(
+      /^\/api\/bonos-regalo\/(\d+)\/canjear$/,
+    );
+    if (method === 'POST' && bonoCanjearMatch) {
+      const raw = await readBody(req);
+      const data = JSON.parse(raw || '{}');
+      try {
+        send(
+          res,
+          200,
+          await bonosStore.marcarCanjeado(bonoCanjearMatch[1], {
+            notas: data.notas,
+          }),
+        );
+      } catch (err) {
+        const msg = String(err.message || err);
+        send(res, msg.includes('no encontrado') ? 404 : 400, { error: msg });
+      }
+      return;
+    }
+
+    const bonoReactivarMatch = path.match(
+      /^\/api\/bonos-regalo\/(\d+)\/reactivar$/,
+    );
+    if (method === 'POST' && bonoReactivarMatch) {
+      try {
+        send(
+          res,
+          200,
+          await bonosStore.desmarcarCanje(bonoReactivarMatch[1]),
+        );
+      } catch (err) {
+        const msg = String(err.message || err);
+        send(res, msg.includes('no encontrado') ? 404 : 400, { error: msg });
+      }
+      return;
+    }
+
     send(res, 404, { error: 'Not Found', path });
   } catch (e) {
     console.error(e);
@@ -518,6 +597,9 @@ async function start() {
     console.log(`  GET/POST /api/supermercados`);
     console.log(`  POST /api/supermercados/reordenar`);
     console.log(`  PUT/DELETE /api/supermercados/:id`);
+    console.log(`  GET/POST /api/bonos-regalo  (PostgreSQL)`);
+    console.log(`  POST /api/bonos-regalo/:id/canjear`);
+    console.log(`  POST /api/bonos-regalo/:id/reactivar`);
     console.log(
       `  JSON legacy: ${store.PRODUCTOS_FILE}, ${store.LISTA_COMPRA_FILE}, ${store.SUPERMERCADOS_FILE}`,
     );
