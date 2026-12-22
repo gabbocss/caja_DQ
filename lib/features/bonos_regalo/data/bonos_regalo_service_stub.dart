@@ -5,6 +5,8 @@ class BonosRegaloService {
   static final BonosRegaloService instance = BonosRegaloService._();
   BonosRegaloService._();
 
+  Future<void> sincronizarAlInicio() async {}
+
   Future<List<BonoRegalo>> listar() async {
     throw UnsupportedError('Bonos regalo solo disponibles en escritorio');
   }

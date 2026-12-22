@@ -12,6 +12,8 @@ import '../services/reserva_sync_service.dart';
 import '../services/reserva_vps_polling_service.dart';
 import '../utils/platform_utils.dart';
 import '../../features/caja/data/caja_service.dart' if (dart.library.html) '../../features/caja/data/caja_service_stub.dart';
+import '../../features/bonos_regalo/data/bonos_regalo_service.dart'
+    if (dart.library.html) '../../features/bonos_regalo/data/bonos_regalo_service_stub.dart';
 
 /// Contenedor de inyección de dependencias usando GetIt
 /// 
@@ -114,6 +116,12 @@ Future<void> initializeAsyncServices() async {
     }
     if (_isServer) {
       ReservaVpsPollingService.instance.iniciarEnCaja();
+    }
+    // Bonos: migrar JSON local antiguo y comprobar el VPS (misma URL que reservas).
+    try {
+      await BonosRegaloService.instance.sincronizarAlInicio();
+    } catch (e) {
+      debugPrint('Bonos regalo: sync al inicio omitido: $e');
     }
   }
 }

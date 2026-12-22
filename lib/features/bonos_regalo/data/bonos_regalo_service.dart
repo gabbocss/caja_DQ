@@ -18,6 +18,17 @@ class BonosRegaloService {
 
   static const _prefsMigracion = 'bonos_regalo_migrados_vps';
 
+  /// Sube el JSON local pendiente (si existe) y deja los bonos en el VPS.
+  ///
+  /// Se llama al arrancar la caja para no depender de abrir la pantalla.
+  Future<void> sincronizarAlInicio() async {
+    try {
+      await listar();
+    } catch (e) {
+      debugPrint('Bonos regalo: sync al inicio omitido: $e');
+    }
+  }
+
   Future<ApiClient> _cliente() async {
     final url = await getReservasCentralUrlEfectiva();
     if (url == null || url.isEmpty) {
@@ -39,18 +50,22 @@ class BonosRegaloService {
   /// Sube bonos del JSON local que aún no existan en el VPS (por código).
   Future<void> _migrarLocalSiHaceFalta(ApiClient client) async {
     final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(_prefsMigracion) == true) return;
+    final path = await _rutaArchivoLocal();
+    final file = File(path);
+    final hayLocal = await file.exists();
+    // Si el JSON local sigue ahí, reintentar aunque el flag esté marcado.
+    if (prefs.getBool(_prefsMigracion) == true && !hayLocal) return;
 
     try {
-      final path = await _rutaArchivoLocal();
-      final file = File(path);
-      if (!await file.exists()) {
+      if (!hayLocal) {
         await prefs.setBool(_prefsMigracion, true);
         return;
       }
 
       final raw = jsonDecode(await file.readAsString());
       if (raw is! List || raw.isEmpty) {
+        final archivado = File('$path.migrated');
+        await file.rename(archivado.path);
         await prefs.setBool(_prefsMigracion, true);
         return;
       }
@@ -62,6 +77,7 @@ class BonosRegaloService {
           .toSet();
 
       var subidos = 0;
+      var fallos = 0;
       for (final item in raw.whereType<Map>()) {
         final map = Map<String, dynamic>.from(item);
         final codigo = (map['codigo'] as String? ?? '').trim().toUpperCase();
@@ -78,8 +94,16 @@ class BonosRegaloService {
           codigosRemotos.add(codigo);
           subidos++;
         } catch (e) {
+          fallos++;
           debugPrint('Migración bono $codigo: $e');
         }
+      }
+
+      if (fallos > 0) {
+        debugPrint(
+          'Migración bonos incompleta: $fallos fallos; se reintentará.',
+        );
+        return;
       }
 
       final archivado = File('$path.migrated');
