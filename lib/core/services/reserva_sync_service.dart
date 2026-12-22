@@ -27,7 +27,8 @@ class ReservaSyncResult {
 /// Descarga reservas del servidor remoto.
 ///
 /// La subida del catálogo al VPS solo está permitida desde escritorio (caja).
-/// El sync de reservas es por **id** + `fechaActualizacion` (sin candado en el VPS).
+/// El sync de reservas es por **id global del VPS** + `fechaActualizacion`.
+/// El alta nueva no debe publicar el id local de Isar: cada caja tiene su secuencia.
 class ReservaSyncService {
   static final ReservaSyncService instance = ReservaSyncService._();
   ReservaSyncService._();

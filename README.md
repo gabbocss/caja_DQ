@@ -6,7 +6,7 @@ Sistema modular de gestión de restaurante en Flutter (escritorio, Android y web
 
 - **Pedidos y mesas.** Comandas por mesa, categorías, búsqueda, orden de platos (1º, 2º…), notas, stock y pagos parciales o totales (efectivo, tarjeta, otros).
 - **Cocina.** Pantalla en tiempo real, estado por plato (pendiente, preparando, listo), pitido en web y tickets por destino.
-- **Reservas.** Agenda de comida, cena y asporto (para llevar, 0 cubiertos). Estados: pendiente, sentada, cancelada y cobrada. El móvil crea y edita; la caja sincroniza con el VPS cada 15 segundos y puede sentar, cobrar asporto e imprimir. En un día distinto de hoy se puede preasignar mesa sin ocupar el salón ni enviar a cocina; la reserva sigue pendiente y editable.
+- **Reservas.** Agenda de comida, cena y asporto (para llevar, 0 cubiertos). Estados: pendiente, sentada, cancelada y cobrada. El móvil crea y edita; cualquier caja publica el alta en el VPS (id global) y sincroniza cada 15 segundos. La caja del restaurante puede sentar, cobrar asporto e imprimir. En un día distinto de hoy se puede preasignar mesa sin ocupar el salón ni enviar a cocina; la reserva sigue pendiente y editable.
 - **Lista de paellas.** Impresión automática de reservas nuevas antes de abrir (mesas, asporto y aviso en barra), según los horarios de la agenda.
 - **Buffet.** All you can eat con precios de adulto, niño y menor, horario, cubierto fuera de buffet y límite de tipos distintos por comensal en el pedido QR.
 - **Pedido por QR.** Cada mesa tiene una URL. El cliente arma el carrito en el móvil y lo envía a cocina. Se pueden regenerar los enlaces para invalidar los antiguos.

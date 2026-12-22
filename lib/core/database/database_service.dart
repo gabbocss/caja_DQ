@@ -1504,7 +1504,9 @@ class DatabaseService {
   ///
   /// - Id nuevo → inserta.
   /// - Cancelación remota → siempre aplica.
-  /// - No pisa `sentada`/`cobrada` locales con un `pendiente` remoto.
+  /// - No pisa `sentada`/`cobrada` locales con un `pendiente` remoto
+  ///   (un alta de otra caja no debe reabrir un asporto ya cobrado).
+  /// - Sí aplica `sentada`/`cobrada` remotos sobre una pendiente local.
   /// - Si ambas están pendientes y el remoto no trae mesa, conserva la local.
   /// - En resto de casos actualiza si `fechaActualizacion` remota ≥ local.
   /// No elimina reservas locales que ya no vienen en el pull.

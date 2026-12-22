@@ -662,7 +662,8 @@ class ApiClient {
     }
   }
 
-  /// GET /api/reservas — pendientes y canceladas (caja hace upsert por id).
+  /// GET /api/reservas — pendientes, canceladas y cerradas en retención
+  /// (la caja hace upsert por id y así ve cobros/asientos del otro escritorio).
   Future<List<Reserva>> obtenerReservasPendientes() async {
     return _obtenerReservasDesdeVps();
   }

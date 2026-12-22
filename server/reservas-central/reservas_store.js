@@ -144,6 +144,34 @@ async function resolverClienteTelefono(client, body, prev, nombreCliente, alergi
   };
 }
 
+/** Margen para comparar fechaCreacion (relojes / precisión ISO). */
+const FECHA_CREACION_TOLERANCIA_MS = 5000;
+
+/**
+ * El id del body ya existe, pero no es la misma reserva:
+ * alta desde otra caja con id local, o intento de reabrir una cerrada.
+ */
+function esColisionDeId(prev, body) {
+  const estadoPrev = String(prev.estado || '');
+  const estadoBody =
+    body.estado != null ? String(body.estado) : estadoPrev;
+  if (
+    (estadoPrev === 'sentada' || estadoPrev === 'cobrada') &&
+    estadoBody === 'pendiente'
+  ) {
+    return true;
+  }
+
+  if (body.fechaCreacion == null) return false;
+  const prevCreacion = toIso(prev.fecha_creacion);
+  const bodyCreacion = toIso(body.fechaCreacion);
+  if (!prevCreacion || !bodyCreacion) return false;
+  const delta = Math.abs(
+    new Date(prevCreacion).getTime() - new Date(bodyCreacion).getTime(),
+  );
+  return delta > FECHA_CREACION_TOLERANCIA_MS;
+}
+
 function normalizarItems(raw) {
   if (!Array.isArray(raw)) return [];
   return raw.map((it) => ({
@@ -226,13 +254,17 @@ async function purgeAntiguasPorFechaLlegada() {
   return res.rowCount || 0;
 }
 
-/** Pendientes y canceladas (caja). */
+/**
+ * Reservas que la caja debe fusionar: pendientes, canceladas y también
+ * sentadas/cobradas aún en retención. Así el otro escritorio ve cobros
+ * y cierres, y no reutiliza ids de reservas ya cerradas.
+ */
 async function getPendientes() {
   await purgeAntiguasPorFechaLlegada();
   return db.withClient((client) =>
     fetchReservasAsApi(
       client,
-      `WHERE estado IN ('pendiente', 'cancelada')`,
+      `WHERE estado IN ('pendiente', 'cancelada', 'sentada', 'cobrada')`,
       [],
     ),
   );
@@ -271,6 +303,10 @@ async function upsertReserva(body) {
       : null;
 
   return db.withTransaction(async (client) => {
+    // Si el id choca con otra reserva, se inserta un alta nueva (serial del VPS).
+    let idClienteParaInsert =
+      body.id != null && Number(body.id) > 0 ? Number(body.id) : null;
+
     if (body.id != null) {
       const id = Number(body.id);
       const existing = await client.query(
@@ -279,80 +315,85 @@ async function upsertReserva(body) {
       );
       if (existing.rowCount > 0) {
         const prev = existing.rows[0];
-        const nombreCliente =
-          body.nombreCliente != null
-            ? String(body.nombreCliente)
-            : prev.nombre_cliente;
-        const numeroPersonas =
-          body.numeroPersonas != null
-            ? Number(body.numeroPersonas)
-            : Number(prev.numero_personas);
-        const fechaHoraLlegada =
-          body.fechaHoraLlegada != null
-            ? toIso(body.fechaHoraLlegada)
-            : toIso(prev.fecha_hora_llegada);
-        const alergiasNotas =
-          body.alergiasNotas != null
-            ? String(body.alergiasNotas)
-            : prev.alergias_notas || '';
-        let estado = body.estado != null ? String(body.estado) : prev.estado;
-        if (!ESTADOS_VALIDOS.has(estado)) estado = prev.estado;
-        let mesaAsignada =
-          body.mesaAsignada !== undefined
-            ? body.mesaAsignada == null
-              ? null
-              : Number(body.mesaAsignada)
-            : prev.mesa_asignada;
-        // Edición desde el móvil: no borrar una mesa preasignada en caja.
-        if (
-          estado === 'pendiente' &&
-          prev.estado === 'pendiente' &&
-          mesaAsignada == null &&
-          prev.mesa_asignada != null
-        ) {
-          mesaAsignada = Number(prev.mesa_asignada);
-        }
+        if (esColisionDeId(prev, body)) {
+          // Alta nueva: el serial del VPS evita pisar la reserva original.
+          idClienteParaInsert = null;
+        } else {
+          const nombreCliente =
+            body.nombreCliente != null
+              ? String(body.nombreCliente)
+              : prev.nombre_cliente;
+          const numeroPersonas =
+            body.numeroPersonas != null
+              ? Number(body.numeroPersonas)
+              : Number(prev.numero_personas);
+          const fechaHoraLlegada =
+            body.fechaHoraLlegada != null
+              ? toIso(body.fechaHoraLlegada)
+              : toIso(prev.fecha_hora_llegada);
+          const alergiasNotas =
+            body.alergiasNotas != null
+              ? String(body.alergiasNotas)
+              : prev.alergias_notas || '';
+          let estado = body.estado != null ? String(body.estado) : prev.estado;
+          if (!ESTADOS_VALIDOS.has(estado)) estado = prev.estado;
+          let mesaAsignada =
+            body.mesaAsignada !== undefined
+              ? body.mesaAsignada == null
+                ? null
+                : Number(body.mesaAsignada)
+              : prev.mesa_asignada;
+          // Edición desde el móvil: no borrar una mesa preasignada en caja.
+          if (
+            estado === 'pendiente' &&
+            prev.estado === 'pendiente' &&
+            mesaAsignada == null &&
+            prev.mesa_asignada != null
+          ) {
+            mesaAsignada = Number(prev.mesa_asignada);
+          }
 
-        const { telefono, clienteId } = await resolverClienteTelefono(
-          client,
-          body,
-          prev,
-          nombreCliente,
-          alergiasNotas,
-        );
-
-        await client.query(
-          `UPDATE reserva SET
-             nombre_cliente = $2,
-             numero_personas = $3,
-             fecha_hora_llegada = $4,
-             alergias_notas = $5,
-             estado = $6,
-             mesa_asignada = $7,
-             telefono = $8,
-             cliente_id = $9,
-             fecha_actualizacion = $10
-           WHERE id = $1`,
-          [
-            id,
+          const { telefono, clienteId } = await resolverClienteTelefono(
+            client,
+            body,
+            prev,
             nombreCliente,
-            numeroPersonas,
-            fechaHoraLlegada,
             alergiasNotas,
-            estado,
-            mesaAsignada,
-            telefono,
-            clienteId,
-            now,
-          ],
-        );
+          );
 
-        if (items != null) {
-          await replaceItems(client, id, items);
+          await client.query(
+            `UPDATE reserva SET
+               nombre_cliente = $2,
+               numero_personas = $3,
+               fecha_hora_llegada = $4,
+               alergias_notas = $5,
+               estado = $6,
+               mesa_asignada = $7,
+               telefono = $8,
+               cliente_id = $9,
+               fecha_actualizacion = $10
+             WHERE id = $1`,
+            [
+              id,
+              nombreCliente,
+              numeroPersonas,
+              fechaHoraLlegada,
+              alergiasNotas,
+              estado,
+              mesaAsignada,
+              telefono,
+              clienteId,
+              now,
+            ],
+          );
+
+          if (items != null) {
+            await replaceItems(client, id, items);
+          }
+
+          const rows = await fetchReservasAsApi(client, 'WHERE id = $1', [id]);
+          return rows[0];
         }
-
-        const rows = await fetchReservasAsApi(client, 'WHERE id = $1', [id]);
-        return rows[0];
       }
     }
 
@@ -387,7 +428,7 @@ async function upsertReserva(body) {
     );
 
     let insertRes;
-    if (body.id != null && Number(body.id) > 0) {
+    if (idClienteParaInsert != null) {
       insertRes = await client.query(
         `INSERT INTO reserva (
            id, nombre_cliente, numero_personas, fecha_hora_llegada,
@@ -396,7 +437,7 @@ async function upsertReserva(body) {
          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          RETURNING id`,
         [
-          Number(body.id),
+          idClienteParaInsert,
           nombreCliente,
           Number.isFinite(numeroPersonas) ? numeroPersonas : 1,
           fechaHoraLlegada,
@@ -501,4 +542,5 @@ module.exports = {
   updateEstado,
   purgeAntiguasPorFechaLlegada,
   readAll,
+  esColisionDeId,
 };

@@ -173,6 +173,8 @@ class ReservasProvider extends ChangeNotifier {
     _sincronizando = true;
     _error = null;
     notifyListeners();
+    await _intentarReenviarCola();
+    await _actualizarColaLocal();
     final result = await _sync.sincronizarSoloReservasAlInicio();
     _modoBackup = result.usoBackupLocal;
     if (!result.exito && result.error != null) {
@@ -197,11 +199,13 @@ class ReservasProvider extends ChangeNotifier {
     _sincronizando = true;
     _error = null;
     notifyListeners();
+    await _intentarReenviarCola();
     final result = await _sync.sincronizarAlInicio();
     _modoBackup = result.usoBackupLocal;
     if (!result.exito && result.error != null) {
       _error = result.error;
     }
+    await _actualizarColaLocal();
     await _recargarLocal();
     if (ReservaVpsPollingService.instance.estaActivo) {
       await ReservaVpsPollingService.instance.refrescarAhora();
@@ -258,12 +262,28 @@ class ReservasProvider extends ChangeNotifier {
     var enviados = 0;
     ApiClient? client;
     try {
-      client = await _clienteVps();
+      final url = await getReservasCentralUrlEfectiva();
+      if (url == null || url.isEmpty) return 0;
+      client = ApiClient(url);
       if (!await client.verificarApiProgramaCaja()) return 0;
 
       for (final entry in await _outbox.listar()) {
         try {
-          await client.guardarReserva(entry.reserva);
+          // Alta nueva: el VPS asigna el id global (no reenviar id local de Isar).
+          final payloadJson = Map<String, dynamic>.from(entry.reserva.toJson())
+            ..remove('id');
+          final payload = Reserva.fromJson(payloadJson)
+            ..sincronizarTelefono =
+                entry.reserva.sincronizarTelefono ||
+                entry.reserva.telefono.trim().isNotEmpty;
+          final remota = await client.guardarReserva(payload);
+          if (!_esAndroidNube) {
+            final idLocal = entry.reserva.id;
+            if (idLocal != null && idLocal > 0) {
+              await _persistencia.eliminarReserva(idLocal);
+            }
+            await _persistencia.guardarReserva(remota);
+          }
           await _outbox.eliminar(entry.localId);
           enviados++;
           debugPrint('ReservaOutbox: enviada ${entry.localId}');
@@ -595,8 +615,32 @@ class ReservasProvider extends ChangeNotifier {
       telefono: telefono.trim(),
       itemsReservados: itemsReservados,
     )..sincronizarTelefono = true;
+
+    // El id lo asigna el VPS. Si cada caja usa el autoincremento de Isar,
+    // un asporto nuevo puede pisar una reserva ya cobrada en el otro desktop.
+    final url = await getReservasCentralUrlEfectiva();
+    if (url != null && url.isNotEmpty) {
+      try {
+        final client = ApiClient(url);
+        try {
+          if (await client.verificarApiProgramaCaja()) {
+            final remota = await client.guardarReserva(reserva);
+            await _persistencia.guardarReserva(remota);
+            await _recargarLocal();
+            notifyListeners();
+            return CrearReservaResultado.enviadaAlVps;
+          }
+        } finally {
+          client.dispose();
+        }
+      } catch (e) {
+        debugPrint('Alta de reserva: VPS no disponible, se guarda en local: $e');
+      }
+    }
+
     await _persistencia.guardarReserva(reserva);
-    await _publicarRemota(reserva);
+    await _outbox.encolar(reserva, ultimoError: 'Pendiente de enviar al VPS');
+    await _actualizarColaLocal();
     await _recargarLocal();
     notifyListeners();
     return CrearReservaResultado.enviadaAlVps;
@@ -657,6 +701,14 @@ class ReservasProvider extends ChangeNotifier {
       final client = ApiClient(url);
       final remota = await client.guardarReserva(reserva);
       client.dispose();
+      // El VPS puede devolver otro id si el local chocaba con una reserva cerrada.
+      if (reserva.id != null &&
+          remota.id != null &&
+          remota.id != reserva.id) {
+        await _persistencia.eliminarReserva(reserva.id!);
+        await _persistencia.guardarReserva(remota);
+        return;
+      }
       // El VPS puede devolver clienteId / teléfono: reflejarlo en Isar.
       if (reserva.id == null) return;
       final local = await _persistencia.obtenerPorId(reserva.id!);

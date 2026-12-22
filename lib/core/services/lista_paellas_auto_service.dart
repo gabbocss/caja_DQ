@@ -84,7 +84,8 @@ class ListaPaellasAutoService {
     for (final r in reservas) {
       if (r.id == null) continue;
       if (r.estado == EstadoReserva.cancelada ||
-          r.estado == EstadoReserva.cobrada) {
+          r.estado == EstadoReserva.cobrada ||
+          r.estado == EstadoReserva.sentada) {
         continue;
       }
 
