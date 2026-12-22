@@ -6,7 +6,7 @@ Sistema modular de gestión de restaurante en Flutter (escritorio, Android y web
 
 - **Pedidos y mesas.** Comandas por mesa, categorías, búsqueda, orden de platos (1º, 2º…), notas, stock y pagos parciales o totales (efectivo, tarjeta, otros).
 - **Cocina.** Pantalla en tiempo real, estado por plato (pendiente, preparando, listo), pitido en web y tickets por destino.
-- **Reservas.** Agenda de comida, cena y asporto (para llevar, 0 cubiertos). Estados: pendiente, sentada, cancelada y cobrada. El móvil crea y edita; la caja sincroniza con el VPS cada 15 segundos y puede sentar, cobrar asporto e imprimir.
+- **Reservas.** Agenda de comida, cena y asporto (para llevar, 0 cubiertos). Estados: pendiente, sentada, cancelada y cobrada. El móvil crea y edita; la caja sincroniza con el VPS cada 15 segundos y puede sentar, cobrar asporto e imprimir. En un día distinto de hoy se puede preasignar mesa sin ocupar el salón ni enviar a cocina; la reserva sigue pendiente y editable.
 - **Lista de paellas.** Impresión automática de reservas nuevas antes de abrir (mesas, asporto y aviso en barra), según los horarios de la agenda.
 - **Buffet.** All you can eat con precios de adulto, niño y menor, horario, cubierto fuera de buffet y límite de tipos distintos por comensal en el pedido QR.
 - **Pedido por QR.** Cada mesa tiene una URL. El cliente arma el carrito en el móvil y lo envía a cocina. Se pueden regenerar los enlaces para invalidar los antiguos.
@@ -71,7 +71,7 @@ En web no hay base de datos local: cocina habla solo por HTTP. En Android la URL
 
 **Mesa.** Número único, estado (`libre`, `ocupada`, `reservada`, `enLimpieza`), capacidad y ubicación.
 
-**Reserva.** Cliente, personas, llegada, alergias, ítems anticipados, mesa asignada y estado (`pendiente`, `sentada`, `cancelada`, `cobrada`).
+**Reserva.** Cliente, personas, llegada, alergias, ítems anticipados, mesa asignada (también en pendiente, si se preasignó) y estado (`pendiente`, `sentada`, `cancelada`, `cobrada`).
 
 **Destino de impresión.** Pantalla, impresora de red (IP y puerto, por defecto 9100) o ambos.
 

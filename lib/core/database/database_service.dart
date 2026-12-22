@@ -1505,6 +1505,7 @@ class DatabaseService {
   /// - Id nuevo → inserta.
   /// - Cancelación remota → siempre aplica.
   /// - No pisa `sentada`/`cobrada` locales con un `pendiente` remoto.
+  /// - Si ambas están pendientes y el remoto no trae mesa, conserva la local.
   /// - En resto de casos actualiza si `fechaActualizacion` remota ≥ local.
   /// No elimina reservas locales que ya no vienen en el pull.
   Future<void> fusionarReservasRemotas(List<Reserva> remotas) async {
@@ -1527,6 +1528,14 @@ class DatabaseService {
         if (local.estado == EstadoReserva.sentada ||
             local.estado == EstadoReserva.cobrada) {
           continue;
+        }
+
+        // Edición móvil sin mesa: no borrar una preasignación local.
+        if (local.estado == EstadoReserva.pendiente &&
+            remota.estado == EstadoReserva.pendiente &&
+            remota.mesaAsignada == null &&
+            local.mesaAsignada != null) {
+          remota.mesaAsignada = local.mesaAsignada;
         }
 
         if (!remota.fechaActualizacion.isBefore(local.fechaActualizacion)) {

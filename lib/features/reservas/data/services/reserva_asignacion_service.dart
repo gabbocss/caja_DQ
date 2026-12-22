@@ -4,6 +4,7 @@ import '../../../../core/core.dart';
 import '../../../../core/prefs/reservas_central_prefs.dart';
 import '../../../../core/services/registro_pago_service.dart';
 import '../../../../core/services/reserva_persistence_service.dart';
+import '../../domain/preasignacion_mesa.dart';
 
 /// Asignación atómica: mesa + pedido + impresión + estado sentada.
 class ReservaAsignacionService {
@@ -27,6 +28,8 @@ class ReservaAsignacionService {
     if (!reserva.estaPendiente) {
       throw StateError('Solo se pueden asignar reservas pendientes');
     }
+
+    await _asegurarMesaLibreEnFranja(reserva, mesaNumero);
 
     final db = DatabaseService.instance;
     final config = await db.obtenerConfiguracionBuffetActiva();
@@ -103,6 +106,32 @@ class ReservaAsignacionService {
     await _notificarRemotaSentada(reserva.id!, mesaNumero);
   }
 
+  /// Guarda la mesa para organizar otro día, sin sentar ni enviar a cocina.
+  ///
+  /// La reserva sigue pendiente: el móvil puede editarla y la mesa física
+  /// no se ocupa hasta el sentado real.
+  Future<void> preasignarMesa({
+    required Reserva reserva,
+    required int mesaNumero,
+  }) async {
+    if (reserva.id == null) {
+      throw StateError('La reserva debe tener id antes de preasignar mesa');
+    }
+    if (!reserva.estaPendiente) {
+      throw StateError('Solo se pueden preasignar reservas pendientes');
+    }
+    if (reserva.numeroPersonas <= 0) {
+      throw StateError('Un asporto no lleva mesa');
+    }
+
+    await _asegurarMesaLibreEnFranja(reserva, mesaNumero);
+
+    reserva.mesaAsignada = mesaNumero;
+    await _persistencia.guardarReserva(reserva);
+
+    await _notificarRemotaPreasignada(reserva.id!, mesaNumero);
+  }
+
   /// Mueve una reserva ya sentada (y su cuenta abierta) a otra mesa libre.
   /// No reimprime cocina ni crea cubiertos/platos nuevos.
   Future<void> cambiarMesa({
@@ -163,6 +192,23 @@ class ReservaAsignacionService {
     return precio;
   }
 
+  Future<void> _asegurarMesaLibreEnFranja(Reserva reserva, int mesaNumero) async {
+    final horarios = await getHorariosReservas();
+    final delDia = await _persistencia.obtenerReservasDelDia(
+      reserva.fechaHoraLlegada,
+    );
+    if (hayConflictoMesaEnFranja(
+      reserva: reserva,
+      mesaNumero: mesaNumero,
+      delDia: delDia,
+      horarios: horarios,
+    )) {
+      throw StateError(
+        'La mesa $mesaNumero ya está asignada a otra reserva de esa franja',
+      );
+    }
+  }
+
   Future<void> _notificarRemotaSentada(int reservaId, int mesaNumero) async {
     final url = await getReservasCentralUrlEfectiva();
     if (url == null || url.isEmpty) return;
@@ -177,6 +223,25 @@ class ReservaAsignacionService {
     } catch (e, st) {
       debugPrint(
         'Reserva sentada en local; no se pudo sincronizar con servidor remoto: $e\n$st',
+      );
+    }
+  }
+
+  Future<void> _notificarRemotaPreasignada(int reservaId, int mesaNumero) async {
+    final url = await getReservasCentralUrlEfectiva();
+    if (url == null || url.isEmpty) return;
+    try {
+      final client = ApiClient(url);
+      // Sigue pendiente: el móvil puede editar y la caja fusiona cambios.
+      await client.actualizarEstadoReserva(
+        id: reservaId,
+        estado: EstadoReserva.pendiente,
+        mesaAsignada: mesaNumero,
+      );
+      client.dispose();
+    } catch (e, st) {
+      debugPrint(
+        'Mesa preasignada en local; no se pudo sincronizar con servidor remoto: $e\n$st',
       );
     }
   }

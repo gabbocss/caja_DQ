@@ -78,7 +78,7 @@ class Reserva {
 
   late List<ItemReserva> itemsReservados;
 
-  /// Mesa asignada al sentar al cliente (null si aún pendiente).
+  /// Mesa asignada (preasignada en pendiente, o definitiva al sentar).
   int? mesaAsignada;
 
   late DateTime fechaCreacion;

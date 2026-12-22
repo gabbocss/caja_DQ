@@ -10,6 +10,7 @@ import '../../../../core/services/reserva_persistence_service.dart';
 import '../../../../core/services/reserva_sync_service.dart';
 import '../../data/services/reserva_asignacion_service.dart';
 import '../../data/services/reserva_cobro_asporto_service.dart';
+import '../../domain/preasignacion_mesa.dart';
 
 /// Resultado al crear una reserva en móvil (VPS o cola offline).
 enum CrearReservaResultado {
@@ -686,6 +687,36 @@ class ReservasProvider extends ChangeNotifier {
     _mesas = await DatabaseService.instance.obtenerMesas();
     await _recargarLocal();
     notifyListeners();
+  }
+
+  /// Preasigna mesa para organizar otro día, sin sentar ni enviar a cocina.
+  Future<void> preasignarMesa({
+    required Reserva reserva,
+    required int mesaNumero,
+  }) async {
+    if (_esAndroidNube) {
+      throw StateError(
+        'Preasignar mesa solo está disponible en la caja de escritorio.',
+      );
+    }
+    if (reserva.estado == EstadoReserva.cancelada || !reserva.estaPendiente) {
+      throw StateError('No se puede preasignar mesa a una reserva cancelada');
+    }
+    await _asignacion.preasignarMesa(reserva: reserva, mesaNumero: mesaNumero);
+    await _recargarLocal();
+    notifyListeners();
+  }
+
+  /// Mesas ya tomadas por otras reservas del mismo día y franja.
+  Future<Set<int>> mesasOcupadasEnFranja(Reserva reserva) async {
+    final horarios = await getHorariosReservas();
+    final delDia =
+        await _persistencia.obtenerReservasDelDia(reserva.fechaHoraLlegada);
+    return mesasOcupadasEnMismaFranja(
+      reserva: reserva,
+      delDia: delDia,
+      horarios: horarios,
+    );
   }
 
   /// Cambia de mesa una reserva ya sentada (mueve la cuenta abierta).

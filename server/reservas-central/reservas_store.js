@@ -297,12 +297,21 @@ async function upsertReserva(body) {
             : prev.alergias_notas || '';
         let estado = body.estado != null ? String(body.estado) : prev.estado;
         if (!ESTADOS_VALIDOS.has(estado)) estado = prev.estado;
-        const mesaAsignada =
+        let mesaAsignada =
           body.mesaAsignada !== undefined
             ? body.mesaAsignada == null
               ? null
               : Number(body.mesaAsignada)
             : prev.mesa_asignada;
+        // Edición desde el móvil: no borrar una mesa preasignada en caja.
+        if (
+          estado === 'pendiente' &&
+          prev.estado === 'pendiente' &&
+          mesaAsignada == null &&
+          prev.mesa_asignada != null
+        ) {
+          mesaAsignada = Number(prev.mesa_asignada);
+        }
 
         const { telefono, clienteId } = await resolverClienteTelefono(
           client,

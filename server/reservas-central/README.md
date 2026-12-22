@@ -109,7 +109,7 @@ Migraciones en `migrations/001_init_reservas.sql`.
 ## Sincronización caja ← VPS
 
 1. La caja hace `GET /api/reservas` (`pendiente` y `cancelada` dentro de la retención).
-2. Fusiona en Isar por **id** (sin pisar `sentada`/`cobrada` locales).
+2. Fusiona en Isar por **id** (sin pisar `sentada`/`cobrada` locales; si ambas siguen `pendiente` y el remoto no trae mesa, se conserva la preasignada en caja).
 3. `POST /api/reservas/marcar-sincronizadas` es **no-op** (compatibilidad).
 
 ## Lista de la compra / supermercados

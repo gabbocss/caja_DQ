@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/core.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../domain/franja_reserva.dart';
+import '../../domain/preasignacion_mesa.dart';
 import '../providers/reservas_provider.dart';
 import 'ficha_cliente_page.dart';
 
@@ -379,29 +380,72 @@ class _ReservasPageState extends State<ReservasPage>
     }
   }
 
+  /// Hoy sienta de verdad; otro día solo deja la mesa lista, sin enviar.
   Future<void> _asignarMesa(ReservasProvider provider, Reserva reserva) async {
+    final esHoy = reservaEsDelDiaActual(reserva);
+    final ocupadasFranja = await provider.mesasOcupadasEnFranja(reserva);
+    if (!mounted) return;
+
+    final mesaPrevia = reserva.mesaAsignada;
+    final titulo = esHoy
+        ? (mesaPrevia == null
+            ? 'Asignar mesa'
+            : 'Sentar (preasignada M$mesaPrevia)')
+        : (mesaPrevia == null
+            ? 'Preasignar mesa (sin enviar)'
+            : 'Cambiar mesa preasignada (ahora M$mesaPrevia)');
+
     final mesa = await showDialog<int>(
       context: context,
-      builder: (ctx) => _DialogoSelectorMesa(mesas: provider.mesas),
+      builder: (ctx) => _DialogoSelectorMesa(
+        mesas: provider.mesas,
+        titulo: titulo,
+        mesasBloqueadas: ocupadasFranja,
+        bloquearOcupadasAhora: esHoy,
+        mesaDestacada: mesaPrevia,
+      ),
     );
     if (mesa == null || !mounted) return;
 
     try {
-      await provider.asignarMesa(reserva: reserva, mesaNumero: mesa);
-      if (_reservaSeleccionada?.id == reserva.id) {
-        _reservaSeleccionada = null;
-      }
-      if (mounted) {
-        setState(() {
-          // Sentadas se colapsan por estado (persiste al cambiar de menú).
-          final id = reserva.id;
-          if (id != null) _reservasExpandidas.remove(id);
-        });
-        _snack('Mesa $mesa asignada a ${reserva.nombreCliente}', const Color(0xFF00D9A5));
+      if (esHoy) {
+        await provider.asignarMesa(reserva: reserva, mesaNumero: mesa);
+        if (_reservaSeleccionada?.id == reserva.id) {
+          _reservaSeleccionada = null;
+        }
+        if (mounted) {
+          setState(() {
+            // Sentadas se colapsan por estado (persiste al cambiar de menú).
+            final id = reserva.id;
+            if (id != null) _reservasExpandidas.remove(id);
+          });
+          _snack(
+            'Mesa $mesa asignada a ${reserva.nombreCliente}',
+            const Color(0xFF00D9A5),
+          );
+        }
+      } else {
+        await provider.preasignarMesa(reserva: reserva, mesaNumero: mesa);
+        if (mounted) {
+          setState(() {});
+          _snack(
+            'Mesa $mesa preasignada a ${reserva.nombreCliente} (sin enviar)',
+            const Color(0xFF00D9A5),
+          );
+        }
       }
     } catch (e) {
       _snack('Error al asignar mesa: $e', Colors.red);
     }
+  }
+
+  String _etiquetaBotonMesa(Reserva reserva) {
+    final esHoy = reservaEsDelDiaActual(reserva);
+    if (!esHoy && reserva.mesaAsignada != null) return 'Cambiar mesa';
+    if (esHoy && reserva.mesaAsignada != null) {
+      return 'Sentar M${reserva.mesaAsignada}';
+    }
+    return esHoy ? 'Asignar mesa' : 'Preasignar mesa';
   }
 
   /// Sentadas colapsan por defecto (estado en BD); el resto solo si el usuario lo pidió.
@@ -1662,7 +1706,7 @@ class _ReservasPageState extends State<ReservasPage>
                       : FilledButton.icon(
                           onPressed: () => _asignarMesa(provider, reserva),
                           icon: const Icon(Icons.table_restaurant, size: 16),
-                          label: const Text('Asignar mesa'),
+                          label: Text(_etiquetaBotonMesa(reserva)),
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFF00D9A5),
                             foregroundColor: Colors.black87,
@@ -1896,6 +1940,27 @@ class _ReservasPageState extends State<ReservasPage>
                         ),
                       ),
                     ),
+                  if (reserva.mesaAsignada != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF00D9A5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'M${reserva.mesaAsignada}',
+                        style: const TextStyle(
+                          color: Colors.black87,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
                   Text(
                     _formatoFechaHora(reserva.fechaHoraLlegada),
                     style: const TextStyle(
@@ -1948,7 +2013,7 @@ class _ReservasPageState extends State<ReservasPage>
                   child: FilledButton.icon(
                     onPressed: () => _asignarMesa(provider, reserva),
                     icon: const Icon(Icons.table_restaurant, size: 18),
-                    label: const Text('Asignar mesa'),
+                    label: Text(_etiquetaBotonMesa(reserva)),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF00D9A5),
                       foregroundColor: Colors.black87,
@@ -2484,10 +2549,16 @@ class _ReservasPageState extends State<ReservasPage>
 class _DialogoSelectorMesa extends StatelessWidget {
   final List<Mesa> mesas;
   final String titulo;
+  final Set<int> mesasBloqueadas;
+  final bool bloquearOcupadasAhora;
+  final int? mesaDestacada;
 
   const _DialogoSelectorMesa({
     required this.mesas,
     this.titulo = 'Asignar mesa',
+    this.mesasBloqueadas = const {},
+    this.bloquearOcupadasAhora = true,
+    this.mesaDestacada,
   });
 
   @override
@@ -2516,14 +2587,27 @@ class _DialogoSelectorMesa extends StatelessWidget {
                 itemCount: mesas.length,
                 itemBuilder: (context, index) {
                   final mesa = mesas[index];
-                  final ocupada = mesa.estado == EstadoMesa.ocupada;
+                  final ocupadaAhora = bloquearOcupadasAhora &&
+                      mesa.estado == EstadoMesa.ocupada;
+                  final asignadaFranja = mesasBloqueadas.contains(mesa.numero);
+                  final bloqueada = ocupadaAhora || asignadaFranja;
+                  final destacada = mesaDestacada == mesa.numero && !bloqueada;
+                  final etiqueta = ocupadaAhora
+                      ? 'Ocupada'
+                      : asignadaFranja
+                          ? 'Asignada'
+                          : destacada
+                              ? 'Preasignada'
+                              : 'Libre';
                   return Material(
-                    color: ocupada
+                    color: bloqueada
                         ? const Color(0xFF3D2C2C)
-                        : const Color(0xFF0F3460),
+                        : destacada
+                            ? const Color(0xFF0B4F4A)
+                            : const Color(0xFF0F3460),
                     borderRadius: BorderRadius.circular(10),
                     child: InkWell(
-                      onTap: ocupada
+                      onTap: bloqueada
                           ? null
                           : () => Navigator.of(context).pop(mesa.numero),
                       borderRadius: BorderRadius.circular(10),
@@ -2534,15 +2618,15 @@ class _DialogoSelectorMesa extends StatelessWidget {
                             Text(
                               '${mesa.numero}',
                               style: TextStyle(
-                                color: ocupada ? Colors.white38 : Colors.white,
+                                color: bloqueada ? Colors.white38 : Colors.white,
                                 fontSize: 22,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
                             Text(
-                              ocupada ? 'Ocupada' : 'Libre',
+                              etiqueta,
                               style: TextStyle(
-                                color: ocupada
+                                color: bloqueada
                                     ? Colors.red.shade300
                                     : const Color(0xFF00D9A5),
                                 fontSize: 11,
